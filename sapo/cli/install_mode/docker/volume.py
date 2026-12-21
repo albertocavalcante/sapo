@@ -6,6 +6,8 @@ when it cannot complete.
 """
 
 import datetime
+import re
+import tempfile
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from pathlib import Path
@@ -106,6 +108,19 @@ def _now() -> datetime.datetime:
 
 def _timestamp() -> str:
     return _now().strftime("%Y%m%d%H%M%S")
+
+
+_BACKUP_NAME = re.compile(r"(?P<volume>.+)_\d{14}\.tar(\.gz)?")
+
+
+def _source_volume(backup_file: Path) -> str:
+    """Name the volume a backup file was made from.
+
+    Backup files are called `<volume>_<timestamp>.tar[.gz]`. A renamed file
+    gives its name without extensions.
+    """
+    match = _BACKUP_NAME.fullmatch(backup_file.name)
+    return match["volume"] if match else backup_file.name.split(".")[0]
 
 
 def _human_size(size: float) -> str:
@@ -332,7 +347,7 @@ class VolumeManager:
             f"restored_{timestamp}",
             labels={
                 # Original volume name, taken from the backup file name
-                f"{LABEL_PREFIX}.restored-from": backup_file.name.split("_")[0],
+                f"{LABEL_PREFIX}.restored-from": _source_volume(backup_file),
                 f"{LABEL_PREFIX}.restored-at": _now().isoformat(),
                 f"{LABEL_PREFIX}.backup-file": backup_file.name,
             },
@@ -462,14 +477,16 @@ class VolumeManager:
             target_volume: Target volume name
             temp_dir: Temporary directory for backup
         """
-        backup_file = self.backup_volume(source_volume, temp_dir, compress=True)
-        self.restore_volume(backup_file, target_volume)
-        try:
-            backup_file.unlink()
-        except OSError as e:
-            self.console.print(
-                f"[yellow]Could not remove temporary backup: {escape(str(e))}[/]"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        # Under temp_dir so that Docker can mount it. If the restore fails, the
+        # source is untouched, so nothing is lost by deleting the copy.
+        with tempfile.TemporaryDirectory(
+            dir=temp_dir, ignore_cleanup_errors=True
+        ) as scratch:
+            backup_file = self.backup_volume(
+                source_volume, Path(scratch), compress=True
             )
+            self.restore_volume(backup_file, target_volume)
 
     def import_directory(
         self,

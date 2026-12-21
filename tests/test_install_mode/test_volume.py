@@ -1,6 +1,7 @@
 """Tests for volume management, run against directories instead of Docker."""
 
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -327,10 +328,11 @@ class TestBackupAndRestore:
         docker.add_volume("a", x="1")
         docker.add_volume("b")
 
-        def refuse(_: Path) -> None:
+        def refuse(*_: object, **__: object) -> None:
             raise PermissionError("not yours")
 
-        monkeypatch.setattr(Path, "unlink", refuse)
+        monkeypatch.setattr(os, "unlink", refuse)
+        monkeypatch.setattr(os, "rmdir", refuse)
         manager.migrate_data("a", "b", tmp_path / "temp")
 
         assert docker.files("b") == {"x": "1"}
@@ -349,6 +351,33 @@ class TestBackupAndRestore:
         assert labels is not None
         assert labels[f"{LABEL}.restored-from"] == "source"
         assert labels[f"{LABEL}.backup-file"] == backup.name
+
+    @pytest.mark.parametrize(
+        ("source", "renamed"),
+        [
+            ("artifactory_data_20260101", "artifactory_data_20260101"),
+            ("artifactory_data_20260101", "mine"),
+        ],
+    )
+    def test_restored_from_names_the_original_volume(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        source: str,
+        renamed: str,
+    ) -> None:
+        """The label holds the whole volume name, or the file name if renamed."""
+        docker.add_volume(source, a="1")
+        backup = manager.backup_volume(source, tmp_path, compress=True)
+        if renamed != source:
+            backup = backup.rename(tmp_path / f"{renamed}.tar.gz")
+
+        name = manager.restore_to_new_volume(backup, VolumeType.DATA)
+
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels[f"{LABEL}.restored-from"] == renamed
 
     def test_failed_restore_removes_the_new_volume(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
@@ -369,7 +398,21 @@ class TestBackupAndRestore:
         manager.migrate_data("a", "b", tmp_path / "temp")
 
         assert docker.files("b") == docker.files("a") == {"x": "1"}
-        assert not list((tmp_path / "temp").glob("*.tar*"))
+        assert list((tmp_path / "temp").iterdir()) == []
+
+    def test_failed_migration_leaves_nothing_and_keeps_the_source(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The temporary copy goes, the source volume is untouched."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b")
+        docker.failures["/target"] = "disk full"
+
+        with pytest.raises(DockerError, match="disk full"):
+            manager.migrate_data("a", "b", tmp_path / "temp")
+
+        assert docker.files("a") == {"x": "1"}
+        assert list((tmp_path / "temp").iterdir()) == []
 
 
 class TestUnknownVolume:
