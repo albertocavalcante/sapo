@@ -53,9 +53,9 @@ def install_docker(
     existing = {volume.name: volume for volume in volumes.list_volumes()}
     config = resolve(config, existing)
     bound = {
-        volume_type: Path(existing[name].options["device"])
+        volume_type: directory
         for volume_type, name in config.volumes.items()
-        if name in existing and existing[name].options.get("o") == "bind"
+        if name in existing and (directory := existing[name].directory)
     }
     config = config.model_copy(update={"host_paths": bound | config.host_paths})
     _check_paths(config)
@@ -79,6 +79,9 @@ def install_docker(
         )
         return
 
+    # First, because a database without them looks like an installation that lost data
+    for directory in config.directories.values():
+        directory.mkdir(parents=True, exist_ok=True)
     volumes.create_volume_set(
         config.install_id,
         driver=config.volume_driver,
@@ -86,8 +89,6 @@ def install_docker(
         host_paths=config.host_paths,
         volume_types=config.volumes,
     )
-    for directory in config.directories.values():
-        directory.mkdir(parents=True, exist_ok=True)
     _make_writable(config, docker)
     _start(console, config, docker, settings, recreate=was_moved)
     _show_access(console, config)

@@ -330,6 +330,38 @@ def test_hidden_macos_files(docker: FakeDocker, tmp_path: Path) -> None:
     assert docker.labels
 
 
+def test_retry_after_a_full_disk(
+    docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Directories that were never made are not lost data."""
+    mkdir = Path.mkdir
+
+    def fail(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if self.name == "etc":
+            raise OSError("No space left on device")
+        mkdir(self, mode, parents, exist_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", fail)
+        assert "No space left" in install(tmp_path)[1]
+
+    assert docker.labels == {}
+    assert install(tmp_path)[0] == 0
+
+
+def test_same_directory_spelled_differently(docker: FakeDocker, tmp_path: Path) -> None:
+    """People who restore a volume by hand may add a slash."""
+    path, option = tmp_path / "x", f"--data-path={tmp_path / 'data'}"
+    install(path, "--use-volumes", option)
+    for options in docker.options.values():
+        if "device" in options:
+            options["device"] += os.sep
+
+    assert install(path, "--use-volumes", option)[0] == 0
+
+
 def test_shell_cannot_override_the_settings(
     docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

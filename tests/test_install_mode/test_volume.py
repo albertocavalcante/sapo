@@ -398,6 +398,20 @@ class TestBackupAndRestore:
         assert labels is not None
         assert labels[f"{LABEL}.restored-from"] == "a.b"
 
+    def test_migrate_to_the_same_directory_is_refused(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Two volumes can be two names for one directory."""
+        path = tmp_path / "shared"
+        source = manager.create_volume(VolumeType.DATA, "x", host_path=path)
+        target = manager.create_volume(VolumeType.BACKUP, "x", host_path=path)
+        docker.calls.clear()
+
+        with pytest.raises(DockerError, match="both use"):
+            manager.migrate_data(source, target, tmp_path / "temp")
+
+        assert not [call for call in docker.calls if call[0] == "run"]
+
     def test_migrate_to_itself_is_refused(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:
