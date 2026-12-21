@@ -50,10 +50,16 @@ def install_docker(
 
     # Find every reason to stop before changing anything
     docker.run("compose", "version")
-    _check_paths(config)
-    existing = volumes.names()
+    existing = {volume.name: volume for volume in volumes.list_volumes()}
     config = resolve(config, existing)
-    _check_not_copied(config, docker)
+    bound = {
+        volume_type: Path(existing[name].options["device"])
+        for volume_type, name in config.volumes.items()
+        if name in existing and existing[name].options.get("o") == "bind"
+    }
+    config = config.model_copy(update={"host_paths": bound | config.host_paths})
+    _check_paths(config)
+    was_moved = _check_containers(config, docker)
     _show_plan(console, config, config.volumes[VolumeType.POSTGRESQL] in existing)
     if not non_interactive and not typer.confirm(
         "Do you want to proceed with the installation?", default=True
@@ -83,7 +89,7 @@ def install_docker(
     for directory in config.directories.values():
         directory.mkdir(parents=True, exist_ok=True)
     _make_writable(config, docker)
-    _start(console, config, docker, settings)
+    _start(console, config, docker, settings, recreate=was_moved)
     _show_access(console, config)
 
 
@@ -100,23 +106,49 @@ def _check_paths(config: DockerConfig) -> None:
         used.append(path)
 
 
-def _check_not_copied(config: DockerConfig, docker: DockerClient) -> None:
-    """Refuse a copy of an installation, which would take over its database."""
+def _is_same(one: Path, other: Path) -> bool:
+    """Compare directories that may not exist or be spelled differently."""
+    if one.exists() and other.exists():
+        return one.samefile(other)
+    return one.resolve() == other.resolve()
+
+
+def _check_containers(config: DockerConfig, docker: DockerClient) -> bool:
+    """Refuse to share a directory or a database with other containers.
+
+    Returns:
+        bool: Whether this installation was started from another directory before
+    """
     label = "com.docker.compose.project"
     output = docker.run(
-        *("ps", "--all", "--filter", f"label={label}={config.project}"),
-        *("--format", f'{{{{.Label "{label}.working_dir"}}}}'),
+        *("ps", "--all", "--filter", f"label={label}.working_dir"),
+        *(
+            "--format",
+            f'{{{{.Label "{label}"}}}}\t{{{{.Label "{label}.working_dir"}}}}',
+        ),
     )
-    for directory in {Path(line) for line in output.splitlines()}:
-        # Without the original, this is the same installation in another place
-        original = read_env(directory / ".env").get("SAPO_INSTALL_ID")
-        if original == config.install_id and not (
-            config.compose_dir.exists() and directory.samefile(config.compose_dir)
-        ):
+    was_moved = False
+    for project, _, name in {line.partition("\t") for line in output.splitlines()}:
+        directory = Path(name)
+        is_here = _is_same(directory, config.compose_dir)
+        if is_here and project != config.project:
+            # Docker looks up directories by path again when it restarts them
             raise DockerError(
-                f"{config.data_dir} is a copy of the installation in "
-                f"{directory.parent}, and they would share one database"
+                f"Containers of another installation, {project}, use {directory}. If "
+                "you moved that installation, first run sapo install for its new "
+                "place. Otherwise remove them, which keeps their volumes: docker "
+                f"compose --project-name {project} down"
             )
+        if project == config.project and not is_here:
+            was_moved = True
+            # Without the original, this is the same installation in another place
+            original = read_env(directory / ".env").get("SAPO_INSTALL_ID")
+            if original == config.install_id:
+                raise DockerError(
+                    f"{config.data_dir} is a copy of the installation in "
+                    f"{directory.parent}, and they would share one database"
+                )
+    return was_moved
 
 
 def _show_plan(console: Console, config: DockerConfig, is_update: bool) -> None:
@@ -186,9 +218,12 @@ def _start(
     config: DockerConfig,
     docker: DockerClient,
     settings: Mapping[str, str],
+    recreate: bool,
 ) -> None:
     """Start the containers and wait until all of them are healthy."""
-    up = ("up", "--detach", "--remove-orphans", "--wait")
+    up = ["up", "--detach", "--remove-orphans", "--wait"]
+    if recreate:  # unchanged ones would keep the label with the old directory
+        up.append("--force-recreate")
     timeout = ("--wait-timeout", str(START_TIMEOUT_SECONDS))
     try:
         with console.status("Starting Artifactory. This can take minutes..."):

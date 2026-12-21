@@ -481,7 +481,7 @@ class VolumeManager:
                     display_name=f"Artifactory {volume_type.value}",
                 )
                 created.append(name)
-        except (DockerError, OSError):
+        except BaseException:  # also Ctrl+C
             for name in created:
                 self._discard(name)
             raise

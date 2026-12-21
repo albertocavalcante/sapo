@@ -114,29 +114,34 @@ def _check_not_older(version: str, installed: str) -> None:
         ) from e
     if older:
         raise DockerError(
-            f"Artifactory {installed} is installed, and its database "
-            f"does not work with the older version {version}"
+            f"Artifactory {installed} is installed, and its database does not work "
+            f"with the older version {version}. If {installed} never started, set "
+            "ARTIFACTORY_VERSION in .env back to the version that did"
         )
 
 
-def _check_new(config: DockerConfig, volumes: Collection[str]) -> None:
-    """Refuse storage that is in use, before there is a database.
+def _check_unused(config: DockerConfig, volumes: Collection[str]) -> None:
+    """Refuse new storage that already has files in it.
 
     The containers take over the directories that they get, so those must not
     contain anything. Old Artifactory data does not fit a new database either.
     """
-    if left := sorted({*config.volumes.values()} & {*volumes}):
-        database = config.volumes[VolumeType.POSTGRESQL]
-        raise DockerError(
-            f"The database volume {database} is missing, but other volumes of this "
-            f"installation exist: {', '.join(left)}. Restore the database, or use "
-            "another --destination"
-        )
-    for path in (*config.directories.values(), *config.host_paths.values()):
-        if path.exists() and any(path.iterdir()):
+    database = config.volumes[VolumeType.POSTGRESQL]
+    names = config.volumes
+    new = [path for t, path in config.host_paths.items() if names[t] not in volumes]
+    if database not in volumes:
+        if left := sorted({*names.values()} & {*volumes}):
             raise DockerError(
-                f"{path} is not empty, and there is no database for the files in it. "
-                "A new installation needs empty directories"
+                f"The database volume {database} is missing, but other volumes of "
+                f"this installation exist: {', '.join(left)}. Restore the database, "
+                "or use another --destination"
+            )
+        new += config.directories.values()
+    for path in new:
+        if path.exists() and any(p.name != ".DS_Store" for p in path.iterdir()):
+            raise DockerError(
+                f"{path} is not empty, and its files do not belong to the database of "
+                "this installation. Use an empty directory, such as a new one in it"
             )
 
 
@@ -160,7 +165,7 @@ def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
             )
         # Not derived from the directory, which may be moved and then used again
         config = config.model_copy(update={"install_id": secrets.token_hex(4)})
-        _check_new(config, volumes)
+        _check_unused(config, volumes)
         return config
 
     env = read_env(path)
@@ -191,6 +196,5 @@ def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
     config = config.model_copy(update={"has_backup_volume": backup in volumes})
     if config.volumes[VolumeType.POSTGRESQL] in volumes:
         _check_not_older(config.version, env["ARTIFACTORY_VERSION"])
-    else:  # it was never started
-        _check_new(config, volumes)
+    _check_unused(config, volumes)
     return config

@@ -71,12 +71,15 @@ class FakeDocker(DockerClient):
                 assert cwd is not None
                 compose = (cwd / "docker-compose.yml").read_text()
                 [project] = re.findall(r"^name: (.+)$", compose, re.MULTILINE)
-                self.project_dirs[project] = cwd
+                # Compose does not touch containers whose settings are the same
+                if project not in self.project_dirs or "--force-recreate" in args:
+                    self.project_dirs[project] = cwd
                 return ""
             case _:
-                project = args[args.index("--filter") + 1].rpartition("=")[2]
-                directory = self.project_dirs.get(project)
-                return f"{directory}\n{directory}\n" if directory else ""
+                return "".join(
+                    f"{project}\t{directory}\n" * 2
+                    for project, directory in self.project_dirs.items()
+                )
 
     def _run_image(self, command: str, image: str) -> str:
         if command == "pull":

@@ -69,6 +69,11 @@ jobs:
             --upload-file README.md \
             http://localhost:8082/artifactory/example-repo-local/README.md
 
+      - name: Move the installation
+        run: |
+          mv "$DESTINATION" "$DESTINATION moved"
+          echo "DESTINATION=$DESTINATION moved" >> "$GITHUB_ENV"
+
       - name: Change a setting and upgrade
         run: |
           sed --in-place 's/-Xmx2g/-Xmx3g/' "$DESTINATION/docker/.env"
@@ -87,6 +92,12 @@ jobs:
             psql --username artifactory --tuples-only --command 'show max_connections' | grep 300
           docker compose exec -T artifactory sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null || true' \
             | tr '\0' '\n' | grep --line-regexp -e '-Xmx3g'
+
+      - name: Check that all containers use the new place
+        run: |
+          label=com.docker.compose.project.working_dir
+          docker ps --all --filter "label=$label" --format "{{.Label \"$label\"}}" | tee places
+          test "$(sort --unique places)" = "$DESTINATION/docker"
 
       - name: Check that the artifact survived
         run: |

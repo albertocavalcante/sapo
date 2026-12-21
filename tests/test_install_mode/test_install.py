@@ -1,7 +1,7 @@
 """Tests for the Docker installation, from the command line to Docker."""
 
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -249,13 +249,32 @@ def test_directory_is_used_again_after_a_move(
     """The new installation must not touch the one that was there before."""
     old, new = tmp_path / "old", tmp_path / "artifactory"
     install(new)
+    first = database(new)
     new.rename(old)
 
-    assert install(new, "--port=8083")[0] == 0
+    code, output = install(new, "--port=8083")
+    assert code == 1
+    assert "for its new place" in output
+    assert {*docker.labels} == {first}
+
     assert install(old)[0] == 0
+    assert install(new, "--port=8083")[0] == 0
 
     assert database(old) != database(new)
     assert {*docker.labels} == {database(old), database(new)}
+
+
+def test_deleted_directory(docker: FakeDocker, tmp_path: Path) -> None:
+    """The old containers would restart with the new data and the old database."""
+    install(tmp_path / "x")
+    [project] = docker.project_dirs
+    shutil.rmtree(tmp_path / "x")
+
+    code, output = install(tmp_path / "x")
+
+    assert code == 1
+    assert f"docker compose --project-name {project} down" in output
+    assert not (tmp_path / "x").exists()
 
 
 @pytest.mark.parametrize("options", [[], ["--use-volumes"]])
@@ -385,6 +404,59 @@ def test_refused_directory_is_forgotten(docker: FakeDocker, tmp_path: Path) -> N
     assert not any(docker.options.values())
 
 
+def test_backup_path_added_later(docker: FakeDocker, tmp_path: Path) -> None:
+    """Storage that an update adds must be empty as well."""
+    path, backups = tmp_path / "x", tmp_path / "backups"
+    backups.mkdir()
+    (backups / "thesis").touch()
+    assert install(path, "--use-volumes")[0] == 0
+    before = {*docker.labels}
+
+    code, output = install(path, "--use-volumes", f"--backup-path={backups}")
+
+    assert code == 1
+    assert "is not empty" in output
+    assert {*docker.labels} == before
+    (backups / "thesis").unlink()
+    assert install(path, "--use-volumes", f"--backup-path={backups}")[0] == 0
+
+
+def test_new_path_does_not_overlap_an_earlier_one(
+    docker: FakeDocker, tmp_path: Path
+) -> None:
+    """The earlier directory is only known to Docker."""
+    path, data = tmp_path / "x", tmp_path / "data"
+    assert install(path, "--use-volumes", f"--data-path={data}")[0] == 0
+    before = {*docker.labels}
+
+    code, output = install(path, "--use-volumes", f"--backup-path={data}/backup")
+
+    assert code == 1
+    assert "must not contain each other" in output
+    assert {*docker.labels} == before
+
+
+def test_ctrl_c_leaves_no_volumes(
+    docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part of the volumes would look like a deleted database."""
+    run = docker.run
+
+    def interrupted(
+        *args: str, cwd: Path | None = None, hide_env: Collection[str] = ()
+    ) -> str:
+        if args[:2] == ("volume", "create") and "postgresql" in args[2]:
+            raise KeyboardInterrupt
+        return run(*args, cwd=cwd, hide_env=hide_env)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(docker, "run", interrupted)
+        assert install(tmp_path, "--use-volumes")[0] != 0
+
+    assert docker.labels == {}
+    assert install(tmp_path, "--use-volumes")[0] == 0
+
+
 @pytest.mark.parametrize(
     "options",
     [
@@ -426,7 +498,9 @@ def test_unwritable_files_of_an_installation(
 
 def test_unwritable_file_fails(docker: FakeDocker, tmp_path: Path) -> None:
     """A file that cannot be written stops the installation."""
-    (tmp_path / "docker" / "docker-compose.yml").mkdir(parents=True)
+    assert install(tmp_path, "--no-start")[0] == 0
+    (tmp_path / "docker" / "docker-compose.yml").unlink()
+    (tmp_path / "docker" / "docker-compose.yml").mkdir()
 
     assert install(tmp_path)[0] == 1
     assert COMPOSE_UP not in docker.calls
