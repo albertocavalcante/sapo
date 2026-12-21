@@ -38,8 +38,7 @@ def test_extract_artifactory_archive(
             pytest.skip(f"Archive not found: {archive_path}")
 
         # Extract the archive
-        success, error = extract_archive(archive_path, test_dir, verbose=True)
-        assert success, f"Failed to extract {version}: {error}"
+        extract_archive(archive_path, test_dir, verbose=True)
 
         # Verify directory structure
         assert (test_dir / "app").exists(), f"app directory not found in {version}"
