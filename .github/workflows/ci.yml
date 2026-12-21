@@ -84,7 +84,14 @@ jobs:
       - name: Look for vulnerable dependencies
         env:
           SAFETY_API_KEY: ${{ secrets.SAFETY_API_KEY }}
-        run: uvx --python "$PYTHON_VERSION" "safety==$SAFETY_VERSION" --stage cicd scan
+        # Safety cannot read uv.lock and says nothing about it, so it gets a list
+        # of the locked versions, and the last line checks that it used the list.
+        run: |
+          uv export --locked --all-groups --no-emit-project --no-hashes --quiet \
+            --output-file requirements.txt
+          uvx --python "$PYTHON_VERSION" "safety==$SAFETY_VERSION" --stage cicd scan \
+            | tee safety.log
+          grep --fixed-strings "requirements.txt: No issues found" safety.log
 
   build:
     name: Build
