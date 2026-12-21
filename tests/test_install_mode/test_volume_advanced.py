@@ -303,6 +303,33 @@ class TestVolumeManagerListing:
             # Should skip malformed lines
             assert volumes == []
 
+    def test_unexpected_lines_do_not_hide_the_rest(self) -> None:
+        """One odd line is skipped, the others are still returned."""
+        manager = VolumeManager(Console(quiet=True))
+        stdout = "warning\nvol,local,/data,with,commas\n"
+        with (
+            patch.object(manager, "is_docker_available", return_value=True),
+            patch.object(manager, "_run_command", return_value=Mock(stdout=stdout)),
+        ):
+            volumes = manager.list_volumes()
+
+        assert volumes == [
+            {"name": "vol", "driver": "local", "mountpoint": "/data,with,commas"}
+        ]
+
+    def test_usage_analysis_skips_unexpected_lines(self) -> None:
+        """Usage keeps paths with spaces and skips lines without a path."""
+        manager = VolumeManager(Console(quiet=True))
+        stdout = "warning\n4.0K\t/volume/my dir\n"
+        with (
+            patch.object(manager, "is_docker_available", return_value=True),
+            patch.object(manager, "_run_command", return_value=Mock(stdout=stdout)),
+            patch.object(manager, "get_volume_size", return_value=None),
+        ):
+            analysis = manager.analyze_data_usage("vol")
+
+        assert analysis["usage_data"] == [{"path": "my dir", "size": "4.0K"}]
+
     def test_list_volumes_command_error(self) -> None:
         """Test volume listing when command fails."""
         manager = VolumeManager()

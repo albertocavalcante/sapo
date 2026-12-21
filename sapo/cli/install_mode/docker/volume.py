@@ -118,10 +118,13 @@ class VolumeManager:
             for line in result.stdout.strip().split("\n"):
                 if not line:
                     continue
-                name, driver, mountpoint = line.split(",", maxsplit=2)
-                volumes.append(
-                    {"name": name, "driver": driver, "mountpoint": mountpoint}
-                )
+                match line.split(",", maxsplit=2):
+                    case [name, driver, mountpoint]:
+                        volumes.append(
+                            {"name": name, "driver": driver, "mountpoint": mountpoint}
+                        )
+                    case _:  # not a volume line
+                        continue
             return volumes
         except Exception as e:
             self.console.print(f"[red]Error listing volumes: {e}[/]")
@@ -899,8 +902,11 @@ class VolumeManager:
                 if not line:
                     continue
 
-                size, path = line.strip().split(maxsplit=1)
-                usage_data.append({"path": Path(path).name, "size": size})
+                match line.split(maxsplit=1):
+                    case [size, path]:
+                        usage_data.append({"path": Path(path).name, "size": size})
+                    case _:  # not a usage line
+                        continue
 
             # Get total size
             total_size_info = self.get_volume_size(volume_name)
