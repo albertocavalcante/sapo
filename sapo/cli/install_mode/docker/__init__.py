@@ -9,7 +9,6 @@ import secrets
 import string
 import traceback
 from pathlib import Path
-from typing import cast
 
 import typer
 from rich.console import Console
@@ -165,7 +164,7 @@ async def install_docker(
                 version_suffix = f"v{version.replace('.', '_')}"
 
                 # Create volume options dictionary with sizes
-                volume_opts: dict[VolumeType, dict[str, str]] = {}
+                volume_opts: dict[str, dict[str, str]] = {}
 
                 # Only include backup volume if explicitly requested
                 volume_types_to_create = [
@@ -209,10 +208,7 @@ async def install_docker(
                 volumes = volume_manager.create_volume_set(
                     version_suffix,
                     driver=volume_driver,
-                    size_opts=cast(
-                        "dict[VolumeType | str, dict[str, str]] | None",
-                        volume_opts,
-                    ),
+                    size_opts=volume_opts,
                 )
 
                 # Store volume names for compose file generation

@@ -1,0 +1,377 @@
+"""Tests for volume management, run against directories instead of Docker."""
+
+import json
+import tarfile
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from sapo.cli.install_mode.docker.client import DockerError
+from sapo.cli.install_mode.docker.volume import (
+    VolumeManager,
+    VolumeType,
+    _human_size,
+)
+from tests.fake_docker import FakeDocker
+
+LABEL = "com.jfrog.artifactory"
+
+
+@pytest.fixture
+def manager(docker: FakeDocker) -> VolumeManager:
+    """Create a VolumeManager that uses the fake Docker."""
+    return VolumeManager(Console(quiet=True), docker=docker)
+
+
+def options(docker: FakeDocker, flag: str) -> list[str]:
+    """Return the values given for a flag in the last command."""
+    call = docker.calls[-1]
+    return [call[i + 1] for i, arg in enumerate(call) if arg == flag]
+
+
+class TestCreate:
+    """Creating single volumes."""
+
+    def test_name_and_labels(self, docker: FakeDocker, manager: VolumeManager) -> None:
+        """Standard labels are set, and custom ones are added."""
+        name = manager.create_volume(
+            VolumeType.BACKUP, "x", labels={"env": "dev"}, display_name="My backup"
+        )
+
+        assert name == "artifactory_backup_x"
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels.pop(f"{LABEL}.created-at")
+        assert labels == {
+            f"{LABEL}.managed-by": "sapo",
+            f"{LABEL}.volume-type": "backup",
+            f"{LABEL}.purpose": "Artifactory backup storage",
+            f"{LABEL}.display-name": "My backup",
+            "env": "dev",
+        }
+
+    def test_default_suffix_is_a_timestamp(self, manager: VolumeManager) -> None:
+        """Names are unique by default."""
+        name = manager.create_volume(VolumeType.LOGS)
+
+        assert name.removeprefix("artifactory_logs_").isdigit()
+
+    def test_driver_options(self, docker: FakeDocker, manager: VolumeManager) -> None:
+        """Driver and options are passed on."""
+        manager.create_volume(
+            VolumeType.DATA, "x", driver="nfs", driver_opts={"size": "1G", "a": "b"}
+        )
+
+        assert options(docker, "--driver") == ["nfs"]
+        assert options(docker, "--opt") == ["size=1G", "a=b"]
+
+    def test_host_path(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """A host path is created and bound with the local driver."""
+        host_path = tmp_path / "a" / "b"
+
+        manager.create_volume(VolumeType.DATA, "x", host_path=host_path)
+
+        assert host_path.is_dir()
+        assert options(docker, "--driver") == ["local"]
+        assert options(docker, "--opt") == [
+            "type=none",
+            "o=bind",
+            f"device={host_path}",
+        ]
+
+
+class TestCreateSet:
+    """Creating all volumes at once."""
+
+    def test_creates_every_type(self, manager: VolumeManager) -> None:
+        """One volume of each type is created, ready for a Compose file."""
+        volumes = manager.create_volume_set("prod")
+
+        assert volumes == {t: f"artifactory_{t.value}_prod" for t in VolumeType}
+        assert manager.generate_compose_volumes(volumes) == {
+            name: {"external": True} for name in volumes.values()
+        }
+
+    @pytest.mark.parametrize(
+        ("driver", "expected"), [("nfs", ["size=9G"]), ("local", []), (None, [])]
+    )
+    def test_size_only_for_other_drivers(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        driver: str | None,
+        expected: list[str],
+    ) -> None:
+        """The local driver does not support sizes."""
+        manager.create_volume_set("x", driver, size_opts={"etc": {"size": "9G"}})
+
+        assert options(docker, "--opt") == expected
+
+    def test_failure_removes_only_new_volumes(
+        self, docker: FakeDocker, manager: VolumeManager
+    ) -> None:
+        """Rollback never deletes data that was there before."""
+        docker.add_volume("artifactory_data_prod", db="precious")
+        docker.failures["artifactory_backup_prod"] = "boom"
+
+        with pytest.raises(DockerError, match="boom"):
+            manager.create_volume_set("prod")
+
+        assert list(docker.labels) == ["artifactory_data_prod"]
+        assert docker.files("artifactory_data_prod") == {"db": "precious"}
+
+    def test_failed_rollback_keeps_the_first_error(
+        self, docker: FakeDocker, manager: VolumeManager
+    ) -> None:
+        """The cause is reported, not the cleanup problem."""
+        docker.failures = {"artifactory_logs": "first", "volume rm": "second"}
+
+        with pytest.raises(DockerError, match="first"):
+            manager.create_volume_set("x")
+
+
+class TestList:
+    """Listing volumes."""
+
+    def test_empty(self, manager: VolumeManager) -> None:
+        """No volumes is not an error."""
+        assert manager.list_volumes() == []
+
+    def test_reads_docker_details(
+        self, docker: FakeDocker, manager: VolumeManager
+    ) -> None:
+        """Volumes made without labels are supported."""
+        docker.add_volume("artifactory_data")
+        docker.add_volume("unrelated")
+
+        [volume] = manager.list_volumes()
+
+        assert (volume.name, volume.driver) == ("artifactory_data", "local")
+        assert volume.labels == {}
+
+    def test_unexpected_output(
+        self, manager: VolumeManager, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Output that cannot be read is an error, not an empty list."""
+        monkeypatch.setattr(manager.docker, "run", lambda *_: "not json")
+
+        with pytest.raises(DockerError, match="Unexpected output"):
+            manager.list_volumes()
+
+
+class TestBackupAndRestore:
+    """Moving data in and out of volumes."""
+
+    @pytest.mark.parametrize("compress", [False, True])
+    def test_round_trip(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        compress: bool,
+    ) -> None:
+        """Restoring replaces the target with exactly what was backed up."""
+        docker.add_volume("source", a="1", **{".hidden": "2"})
+        docker.add_volume("target", old="x", **{".old": "x"})
+
+        backup = manager.backup_volume("source", tmp_path / "out", compress=compress)
+        manager.restore_volume(backup, "target")
+
+        assert backup.name.endswith(".tar.gz" if compress else ".tar")
+        assert docker.files("target") == {"a": "1", ".hidden": "2"}
+        [metadata] = (tmp_path / "out").glob("*_metadata.json")
+        assert json.loads(metadata.read_text())["Scope"] == "local"
+
+    def test_relative_paths(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Docker would read a relative path as a volume name."""
+        monkeypatch.chdir(tmp_path)
+        docker.add_volume("v", a="1")
+
+        backup = manager.backup_volume("v", Path("backups"))
+        manager.restore_volume(backup.relative_to(tmp_path), "v")
+
+        assert backup.parent == tmp_path / "backups"
+        assert docker.files("v") == {"a": "1"}
+        assert "backups" not in docker.labels
+
+    @pytest.mark.parametrize("name", ["my backup.tar", "$(touch pwned).tar", "a;b.tar"])
+    def test_file_name_is_not_shell_code(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+    ) -> None:
+        """Spaces and shell characters in the file name are harmless."""
+        monkeypatch.chdir(tmp_path)
+        docker.add_volume("v", a="1")
+        backup = manager.backup_volume("v", tmp_path).rename(tmp_path / name)
+
+        manager.restore_volume(backup, "v")
+
+        assert docker.files("v") == {"a": "1"}
+        assert not (tmp_path / "pwned").exists()
+
+    def test_unreadable_backup_leaves_target_alone(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The backup is read before anything is deleted."""
+        docker.add_volume("prod", db="precious")
+        backup = tmp_path / "bad.tar"
+        backup.write_text("junk" * 500)
+
+        with pytest.raises(DockerError):
+            manager.restore_volume(backup, "prod")
+
+        assert docker.files("prod") == {"db": "precious"}
+
+    def test_restore_to_new_volume(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The new volume records where its data came from."""
+        docker.add_volume("source", a="1")
+        backup = manager.backup_volume("source", tmp_path)
+
+        name = manager.restore_to_new_volume(backup, VolumeType.DATA)
+
+        assert docker.files(name) == {"a": "1"}
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels[f"{LABEL}.restored-from"] == "source"
+        assert labels[f"{LABEL}.backup-file"] == backup.name
+
+    def test_failed_restore_removes_the_new_volume(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """No empty volume is left behind."""
+        with pytest.raises(DockerError, match="not found"):
+            manager.restore_to_new_volume(tmp_path / "gone.tar", VolumeType.DATA)
+
+        assert docker.labels == {}
+
+    def test_migrate(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Data is copied and the temporary archive is removed."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b", old="2")
+
+        manager.migrate_data("a", "b", tmp_path / "temp")
+
+        assert docker.files("b") == docker.files("a") == {"x": "1"}
+        assert not list((tmp_path / "temp").glob("*.tar*"))
+
+
+class TestUnknownVolume:
+    """A mistyped name must not create or change anything."""
+
+    def test_migrate(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The target keeps its data."""
+        docker.add_volume("prod", db="precious")
+
+        with pytest.raises(DockerError, match="no such volume: typo"):
+            manager.migrate_data("typo", "prod", tmp_path / "temp")
+
+        assert list(docker.labels) == ["prod"]
+        assert docker.files("prod") == {"db": "precious"}
+
+    def test_backup_and_analyze(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Nothing is written and no volume appears."""
+        with pytest.raises(DockerError):
+            manager.backup_volume("typo", tmp_path / "out")
+        with pytest.raises(DockerError):
+            manager.analyze_data_usage("typo")
+
+        assert docker.labels == {}
+        assert not (tmp_path / "out").exists()
+
+
+class TestImport:
+    """Importing a host directory."""
+
+    def test_copies_and_labels(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Files are copied and the origin is recorded."""
+        source = tmp_path / "source"
+        source.mkdir()
+        (source / "a").write_text("1")
+
+        name = manager.import_directory(source, VolumeType.DATA)
+
+        assert docker.files(name) == {"a": "1"}
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels[f"{LABEL}.migrated-from"] == str(source)
+
+    @pytest.mark.parametrize("existed", [True, False])
+    def test_failure_keeps_existing_volume(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        existed: bool,
+    ) -> None:
+        """Only a volume made by this import is removed."""
+        if existed:
+            docker.add_volume("artifactory_data_x", db="precious")
+        docker.failures["cp -a"] = "disk full"
+
+        with pytest.raises(DockerError, match="disk full"):
+            manager.import_directory(tmp_path, VolumeType.DATA, "x")
+
+        assert ("artifactory_data_x" in docker.labels) is existed
+
+
+class TestUsage:
+    """Measuring volumes."""
+
+    def test_analyze(self, docker: FakeDocker, manager: VolumeManager) -> None:
+        """Every top-level entry is measured, including names with spaces."""
+        docker.add_volume("v", **{"my file": "1", ".hidden": "2"})
+
+        assert set(manager.analyze_data_usage("v")) == {"my file", ".hidden"}
+
+    def test_unknown_size(self, docker: FakeDocker, manager: VolumeManager) -> None:
+        """Size is optional information."""
+        docker.failures["du -sb"] = "boom"
+
+        assert manager.get_volume_size("v") is None
+
+    @pytest.mark.parametrize(
+        ("size", "text"),
+        [
+            (0, "0.00 B"),
+            (1023, "1023.00 B"),
+            (1024, "1.00 KB"),
+            (1536 * 1024, "1.50 MB"),
+            (5 * 1024**5, "5120.00 TB"),
+        ],
+    )
+    def test_human_size(self, size: int, text: str) -> None:
+        """Sizes use the largest fitting unit."""
+        assert _human_size(size) == text
+
+
+def test_backup_is_a_plain_tar(
+    docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+) -> None:
+    """Backups can be read without sapo."""
+    docker.add_volume("v", a="1")
+
+    with tarfile.open(manager.backup_volume("v", tmp_path)) as tar:
+        assert "./a" in tar.getnames()
