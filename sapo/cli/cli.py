@@ -7,7 +7,6 @@ using the Typer framework to define the command structure and options.
 # Typer types `click_type` loosely, which makes every `typer.Option` partly unknown.
 # pyright: reportUnknownMemberType=false
 
-import asyncio
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,7 +28,7 @@ from .install_mode import InstallMode
 from .install_mode.docker import install_docker
 from .install_mode.docker.client import DockerError
 from .install_mode.docker.volume import VolumeManager, VolumeType
-from .release_notes import display_release_notes
+from .release_notes import release_notes_help
 
 console = Console()
 sapo_console = SapoConsole()
@@ -245,14 +244,16 @@ def release_notes(
     version: str = typer.Option(
         ..., "--version", "-v", help="Artifactory version to get release notes for"
     ),
-    debug: bool = typer.Option(False, "--debug", help="Enable debug output"),
 ) -> None:
-    """Get release notes for a specific Artifactory version.
+    """Show where to read the release notes for an Artifactory version.
 
-    Fetches and displays release notes for the specified Artifactory version,
-    including fixed issues and other changes.
+    JFrog requires a login to read them, so sapo cannot display them and this
+    command always exits with an error.
     """
-    asyncio.run(display_release_notes(version, debug))
+    console.print(
+        release_notes_help(version), markup=False, highlight=False, soft_wrap=True
+    )
+    raise typer.Exit(1)
 
 
 # Volume management commands

@@ -75,7 +75,7 @@ This document defines the rules and guidelines to follow when working on the Sap
 - Properly document async functions and their awaitable returns
 - When mixing sync/async, use `asyncio.run()` at the boundary
 - Never use bare `await` in top-level code
-- Always close aiohttp sessions and other resources
+- Always close HTTP responses and other resources
 
 ### File Operations
 - Use context managers for file operations
