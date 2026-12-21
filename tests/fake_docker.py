@@ -1,0 +1,105 @@
+"""An in-process stand-in for Docker whose volumes are directories."""
+
+import json
+import re
+import subprocess
+from itertools import pairwise
+from pathlib import Path
+from typing import override
+
+from sapo.cli.install_mode.docker.client import DockerClient, DockerError
+
+
+class FakeDocker(DockerClient):
+    """Runs volume commands on directories, so tests can check the data itself."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.labels: dict[str, dict[str, str] | None] = {}
+        self.calls: list[tuple[str, ...]] = []
+        self.skip_scripts = False
+        self.failures: dict[str, str] = {}
+        """Error message by a string that the failing command contains."""
+
+    def add_volume(self, name: str, **files: str) -> Path:
+        """Create a volume holding the given files."""
+        path = self.root / name
+        path.mkdir(parents=True, exist_ok=True)
+        self.labels.setdefault(name, None)
+        for file, content in files.items():
+            (path / file).write_text(content)
+        return path
+
+    def files(self, name: str) -> dict[str, str]:
+        """Return the files in a volume with their content."""
+        return {p.name: p.read_text() for p in (self.root / name).iterdir()}
+
+    @override
+    def run(self, *args: str) -> str:
+        """Run a Docker command against the directories."""
+        self.calls.append(args)
+        for text, message in self.failures.items():
+            if text in " ".join(args):
+                raise DockerError(message)
+        match args:
+            case ["volume", "ls", *_]:
+                prefix = args[-1].removeprefix("name=")
+                return "\n".join(name for name in self.labels if prefix in name)
+            case ["volume", "inspect", *names]:
+                return json.dumps([self._inspect(name) for name in names])
+            case ["volume", "create", name, *options]:
+                if name not in self.labels:
+                    self.add_volume(name)
+                    pairs = pairwise(options)
+                    self.labels[name] = dict(
+                        value.split("=", 1)
+                        for flag, value in pairs
+                        if flag == "--label"
+                    )
+                return name
+            case ["volume", "rm", *_, name]:
+                self._inspect(name)
+                (self.root / name).rename(self.root / f"deleted-{len(self.calls)}")
+                del self.labels[name]
+                return name
+            case ["run", "--rm", *rest]:
+                return self._run_container(rest)
+            case _:
+                raise AssertionError(f"Unexpected docker command: {args}")
+
+    def _inspect(self, name: str) -> dict[str, object]:
+        if name not in self.labels:
+            raise DockerError(f"no such volume: {name}")
+        return {
+            "Name": name,
+            "Driver": "local",
+            "Mountpoint": f"/var/lib/docker/volumes/{name}/_data",
+            "Labels": self.labels[name],
+            "Scope": "local",
+        }
+
+    def _run_container(self, args: list[str]) -> str:
+        mounts: dict[str, str] = {}
+        while args[0] == "-v":
+            source, target = args[1].rsplit(":", 1)
+            # Like Docker, treat anything but an absolute path as a volume name
+            is_path = source.startswith("/")
+            mounts[target] = source if is_path else str(self.add_volume(source))
+            args = args[2:]
+        assert args[0] == "alpine"
+        if self.skip_scripts:
+            return ""
+        if args[1] == "du":
+            [host] = mounts.values()
+            total = sum(p.stat().st_size for p in Path(host).rglob("*") if p.is_file())
+            return f"{total}\t/volume\n"
+        command = [
+            re.sub("|".join(mounts), lambda m: mounts[m.group()], arg)
+            for arg in args[1:]
+        ]
+        result = subprocess.run(  # noqa: S603 - fixed scripts on temporary directories
+            command, capture_output=True, text=True, check=False
+        )
+        if result.returncode != 0:
+            raise DockerError(result.stderr.strip())
+        return result.stdout

@@ -8,13 +8,14 @@ using the Typer framework to define the command structure and options.
 # pyright: reportUnknownMemberType=false
 
 import asyncio
-import datetime
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
 
 import typer
 import yaml
 from rich.console import Console
+from rich.markup import escape
 
 from .artifactory import (
     ArtifactoryConfig,
@@ -25,8 +26,8 @@ from .artifactory import (
 )
 from .console import SapoConsole
 from .install_mode import InstallMode
-from .install_mode.common import OperationStatus
 from .install_mode.docker import install_docker_sync
+from .install_mode.docker.client import DockerError
 from .install_mode.docker.volume import VolumeManager, VolumeType
 from .release_notes import display_release_notes
 
@@ -293,11 +294,28 @@ def release_notes(
 # Volume management commands
 
 
+@contextmanager
+def _exit_on_docker_error(message: str) -> Generator[None]:
+    """Turn a Docker failure into one error message and exit code 1."""
+    try:
+        yield
+    except DockerError as e:
+        console.print(f"[bold red]{message}:[/] {escape(str(e))}")
+        raise typer.Exit(1) from e
+
+
+def _confirm_or_exit(question: str) -> None:
+    """Exit cleanly unless the user agrees."""
+    if not typer.confirm(question, default=False):
+        console.print("[yellow]Operation cancelled.[/]")
+        raise typer.Exit()
+
+
 @volume_app.command(name="list")
 def volume_list() -> None:
     """List all Docker volumes used by Artifactory."""
-    volume_manager = VolumeManager(console=console)
-    volume_manager.display_volumes()
+    with _exit_on_docker_error("Failed to list volumes"):
+        VolumeManager(console=console).display_volumes()
 
 
 @volume_app.command(name="create")
@@ -306,57 +324,37 @@ def volume_create(
     driver: str | None = typer.Option(
         None, "--driver", "-d", help="Docker volume driver to use"
     ),
-    data_size: str | None = typer.Option(
-        "10G", "--data-size", help="Size for data volume"
-    ),
-    logs_size: str | None = typer.Option(
-        "3G", "--logs-size", help="Size for logs volume"
-    ),
-    backup_size: str | None = typer.Option(
+    data_size: str = typer.Option("10G", "--data-size", help="Size for data volume"),
+    logs_size: str = typer.Option("3G", "--logs-size", help="Size for logs volume"),
+    backup_size: str = typer.Option(
         "20G", "--backup-size", help="Size for backup volume"
     ),
-    db_size: str | None = typer.Option(
-        "15G", "--db-size", help="Size for database volume"
-    ),
+    db_size: str = typer.Option("15G", "--db-size", help="Size for database volume"),
 ) -> None:
     """Create a new set of Docker volumes for Artifactory.
 
-    Creates a complete set of volumes (data, logs, backup, postgresql)
+    Creates a complete set of volumes (data, logs, backup, postgresql, etc)
     with specified driver and sizes.
     """
     volume_manager = VolumeManager(console=console)
-
-    # Collect volume sizes
-    volume_sizes = {
-        VolumeType.DATA: {"size": data_size},
-        VolumeType.LOGS: {"size": logs_size},
-        VolumeType.BACKUP: {"size": backup_size},
-        VolumeType.POSTGRESQL: {"size": db_size},
-    }
-
-    try:
-        # Create volumes
+    with _exit_on_docker_error("Error creating volumes"):
         volumes = volume_manager.create_volume_set(
             name,
             driver=driver,
-            size_opts=cast(
-                "dict[VolumeType | str, dict[str, str]] | None", volume_sizes
-            ),
+            size_opts={
+                VolumeType.DATA: {"size": data_size},
+                VolumeType.LOGS: {"size": logs_size},
+                VolumeType.BACKUP: {"size": backup_size},
+                VolumeType.POSTGRESQL: {"size": db_size},
+            },
         )
+    console.print("[green]Successfully created Docker volumes[/]")
+    console.print("\n[bold]Add this to your docker-compose.yml under 'volumes:'[/]")
+    compose_volumes = volume_manager.generate_compose_volumes(volumes)
+    console.print(yaml.dump(compose_volumes, default_flow_style=False))
 
-        # Display created volumes
-        console.print("[green]Successfully created Docker volumes:[/]")
+    with _exit_on_docker_error("Volumes were created, but could not be listed"):
         volume_manager.display_volumes()
-
-        # Show docker-compose snippet
-        console.print("\n[bold]Add this to your docker-compose.yml under 'volumes:'[/]")
-
-        compose_volumes = volume_manager.generate_compose_volumes(volumes)
-        console.print(yaml.dump(compose_volumes, default_flow_style=False))
-
-    except Exception as e:
-        console.print(f"[bold red]Error creating volumes:[/] {e}")
-        raise typer.Exit(1) from e
 
 
 @volume_app.command(name="delete")
@@ -370,26 +368,12 @@ def volume_delete(
 
     Warning: This will permanently delete all data in the volume.
     """
-    volume_manager = VolumeManager(console=console)
-
-    # Confirm deletion
     if not force:
-        confirm = typer.confirm(
-            f"Are you sure you want to delete volume {name}? This action cannot be undone.",
-            default=False,
+        _confirm_or_exit(
+            f"Are you sure you want to delete volume {name}? This action cannot be undone."
         )
-        if not confirm:
-            console.print("[yellow]Operation cancelled.[/]")
-            return
-
-    # Delete volume
-    success = volume_manager.delete_volume(name, force=force)
-
-    if success:
-        console.print(f"[green]Successfully deleted volume {name}[/]")
-    else:
-        console.print(f"[bold red]Failed to delete volume {name}[/]")
-        raise typer.Exit(1)
+    with _exit_on_docker_error(f"Failed to delete volume {name}"):
+        VolumeManager(console=console).delete_volume(name, force=force)
 
 
 @volume_app.command(name="backup")
@@ -405,18 +389,8 @@ def volume_backup(
     ),
 ) -> None:
     """Backup an Artifactory Docker volume to a tar file."""
-    volume_manager = VolumeManager(console=console)
-
-    # Backup volume
-    status, backup_file = volume_manager.backup_volume(volume_name, output_dir)
-
-    if status == OperationStatus.SUCCESS and backup_file:
-        console.print(
-            f"[green]Successfully backed up volume {volume_name} to {backup_file}[/]"
-        )
-    else:
-        console.print(f"[bold red]Failed to backup volume {volume_name}[/]")
-        raise typer.Exit(1)
+    with _exit_on_docker_error(f"Failed to backup volume {volume_name}"):
+        VolumeManager(console=console).backup_volume(volume_name, output_dir)
 
 
 @volume_app.command(name="restore")
@@ -438,33 +412,22 @@ def volume_restore(
     ),
 ) -> None:
     """Restore an Artifactory Docker volume from a backup file."""
-    volume_manager = VolumeManager(console=console)
-
-    # Check if backup file exists
     if not backup_file.exists():
         console.print(f"[bold red]Error:[/] Backup file not found: {backup_file}")
         raise typer.Exit(1)
 
-    # Confirm restore will overwrite existing data
-    if volume_name:
-        confirm = typer.confirm(
-            f"Restoring to volume {volume_name} will overwrite all existing data. Continue?",
-            default=False,
-        )
-        if not confirm:
-            console.print("[yellow]Operation cancelled.[/]")
-            return
-
-    # Restore volume
-    status, restored_volume = volume_manager.restore_volume(
-        backup_file, volume_name, volume_type
-    )
-
-    if status == OperationStatus.SUCCESS and restored_volume:
-        console.print(f"[green]Successfully restored to volume {restored_volume}[/]")
-    else:
-        console.print("[bold red]Failed to restore volume[/]")
-        raise typer.Exit(1)
+    volume_manager = VolumeManager(console=console)
+    with _exit_on_docker_error("Failed to restore volume"):
+        if volume_name:
+            _confirm_or_exit(
+                f"Restoring to volume {volume_name} will overwrite all existing data. Continue?"
+            )
+            volume_manager.restore_volume(backup_file, volume_name)
+        elif volume_type:
+            volume_manager.restore_to_new_volume(backup_file, volume_type)
+        else:
+            console.print("[bold red]Error:[/] Either --name or --type is required")
+            raise typer.Exit(1)
 
 
 @volume_app.command(name="migrate")
@@ -478,67 +441,37 @@ def volume_migrate(
     ),
 ) -> None:
     """Migrate data from one Artifactory volume to another."""
-    volume_manager = VolumeManager(console=console)
-
-    # Confirm migration
-    confirm = typer.confirm(
-        f"Migrating to volume {target} will overwrite all existing data. Continue?",
-        default=False,
+    _confirm_or_exit(
+        f"Migrating to volume {target} will overwrite all existing data. Continue?"
     )
-    if not confirm:
-        console.print("[yellow]Operation cancelled.[/]")
-        return
-
-    # Run migration
-    success = asyncio.run(volume_manager.migrate_data(source, target, temp_dir))
-
-    if success:
-        console.print(f"[green]Successfully migrated data from {source} to {target}[/]")
-    else:
-        console.print("[bold red]Failed to migrate data[/]")
-        raise typer.Exit(1)
+    with _exit_on_docker_error("Failed to migrate data"):
+        VolumeManager(console=console).migrate_data(source, target, temp_dir)
+    console.print(f"[green]Successfully migrated data from {source} to {target}[/]")
 
 
 @volume_app.command()
 def import_path(
     source_path: Path = typer.Option(
-        ..., "--source", "-s", help="Source directory path"
+        ...,
+        "--source",
+        "-s",
+        help="Source directory path",
+        exists=True,
+        file_okay=False,
     ),
     volume_type: VolumeType = typer.Option(
         ..., "--type", "-t", help="Type of volume to create"
     ),
-    name_suffix: str = typer.Option(None, "--suffix", help="Suffix for volume name"),
+    name_suffix: str | None = typer.Option(
+        None, "--suffix", help="Suffix for volume name"
+    ),
     driver: str = typer.Option("local", "--driver", "-d", help="Docker volume driver"),
 ) -> None:
     """Import data from a host path into a Docker volume."""
-    console = Console()
-    volume_manager = VolumeManager(console=console)
-
-    # Create the target volume
-    try:
-        target_volume = volume_manager.create_volume(
-            volume_type,
-            name_suffix
-            or f"imported_{datetime.datetime.now().astimezone().strftime('%Y%m%d%H%M%S')}",
-            driver=driver,
-            display_name=f"Imported {volume_type.value} from {source_path.name}",
+    with _exit_on_docker_error("Failed to import data"):
+        VolumeManager(console=console).import_directory(
+            source_path, volume_type, name_suffix, driver
         )
-
-        # Migrate data from path to volume
-        success = asyncio.run(
-            volume_manager.migrate_from_bind_mount(
-                source_path, target_volume, volume_type
-            )
-        )
-
-        if not success:
-            console.print("[bold red]Import failed[/]")
-            volume_manager.delete_volume(target_volume, force=True)
-            raise typer.Exit(1)
-
-    except Exception as e:
-        console.print(f"[bold red]Failed to import data:[/] {e}")
-        raise typer.Exit(1) from e
 
 
 @volume_app.command()
@@ -546,10 +479,5 @@ def analyze(
     name: str = typer.Option(..., "--name", "-n", help="Name of the volume to analyze"),
 ) -> None:
     """Analyze data usage in a Docker volume."""
-    console = Console()
-    volume_manager = VolumeManager(console=console)
-
-    result = volume_manager.analyze_data_usage(name)
-    if "error" in result:
-        console.print(f"[bold red]Analysis failed:[/] {result['error']}")
-        raise typer.Exit(1)
+    with _exit_on_docker_error("Analysis failed"):
+        VolumeManager(console=console).analyze_data_usage(name)
