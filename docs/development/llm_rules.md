@@ -10,8 +10,7 @@ This document defines the rules and guidelines to follow when working on the Sap
 - Always handle platform-specific behaviors explicitly
 
 ### Package Management
-- This project uses Poetry >=2.0.0, keep that in mind
-- ALWAYS prefer `pipx` instead of `pip` when needed to run or write documentation
+- This project uses uv. ALWAYS use `uv add`, `uv run` and `uvx`, NEVER `pip`
 - New dependencies must be explicitly justified when added
 
 ### Version Requirements
@@ -58,7 +57,7 @@ This document defines the rules and guidelines to follow when working on the Sap
 - Formatter: use `ruff`
 - Prefer tools configuration inside [pyproject.toml](mdc:pyproject.toml)
 - Always make sure linter settings and .editorconfig are in sync
-- ALWAYS execute `poetry run ruff check --fix` and `poetry run ruff format` before considering a feature complete
+- ALWAYS execute `uv run ruff check --fix` and `uv run ruff format` before considering a feature complete
 
 ## Implementation Patterns
 
@@ -91,7 +90,7 @@ This document defines the rules and guidelines to follow when working on the Sap
 ## Testing
 - ALWAYS write unit tests
 - Write code in a way it can be tested, refactor if needed
-- ALWAYS run unittests and confirm they're passing e.g. `poetry run pytest`
+- ALWAYS run unittests and confirm they're passing e.g. `uv run pytest`
 - Use pytest fixtures for test setup
 - Mock external dependencies and I/O operations
 - Aim for >85% coverage but prioritize test quality over metrics
@@ -120,8 +119,8 @@ This document defines the rules and guidelines to follow when working on the Sap
 - Generated code should be indistinguishable from human-written code
 - Never abbreviate variable or function names
 - Before considering a feature complete:
-  1. Run and confirm all tests pass with `poetry run pytest`
-  2. Run `poetry run ruff check --fix` and `poetry run ruff format`
+  1. Run and confirm all tests pass with `uv run pytest`
+  2. Run `uv run ruff check --fix` and `uv run ruff format`
   3. Verify code quality meets all rules in this document
 
 These rules are designed to maintain code quality and consistency throughout the codebase and should be followed strictly when generating or modifying code.

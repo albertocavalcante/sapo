@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `--mode helm` is gone. It installed Artifactory locally.
 - **Breaking:** `sapo release-notes` prints links and exits with 1, because JFrog now requires a login.
 - The default version is 7.111.22. The previous one, 7.111.9, has a critical vulnerability.
+- The project is built and developed with uv instead of Poetry.
 - Downloads match the current system, and are verified before anything is replaced.
 
 ### Fixed

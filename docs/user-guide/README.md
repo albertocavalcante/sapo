@@ -9,14 +9,16 @@
 
 ## Install sapo
 
-You need Python 3.13 and [pipx](https://pipx.pypa.io). Docker mode also needs Docker with the Compose plugin.
+You need [uv](https://docs.astral.sh/uv/), which also brings Python when you have no suitable version. Docker mode also needs Docker with the Compose plugin.
 
 ```bash
-pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git
+uv tool install git+https://github.com/albertocavalcante/sapo.git
 ```
 
+[pipx](https://pipx.pypa.io) works too: `pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git`.
+
 > [!WARNING]
-> Do not run `pipx install sapo`. That name on PyPI belongs to a different project.
+> Do not install `sapo` from PyPI. That name on PyPI belongs to a different project.
 
 ## Choose a mode
 
