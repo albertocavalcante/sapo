@@ -99,6 +99,12 @@ class Volume(BaseModel):
     labels: _Settings = Field(alias="Labels", default_factory=dict)
     options: _Settings = Field(alias="Options", default_factory=dict)
 
+    @property
+    def directory(self) -> Path | None:
+        """The host directory that holds the data, if the user chose one."""
+        device = self.options.get("device")
+        return Path(device) if device and self.options.get("o") == "bind" else None
+
 
 _VOLUMES = TypeAdapter(list[Volume])
 
@@ -417,10 +423,7 @@ class VolumeManager:
         requested = {
             "driver": (driver, volume.driver),
             "size": (size, volume.options.get("size")),
-            "directory": (
-                path and str(path.absolute()),
-                volume.options.get("device"),
-            ),
+            "directory": (path and path.absolute(), volume.directory),
         }
         for name, (new, old) in requested.items():
             if new and new != old:
@@ -507,6 +510,12 @@ class VolumeManager:
             raise DockerError(
                 f"Source and target are both {source_volume}; "
                 "replacing a volume with itself could destroy its data"
+            )
+        source, target = self._inspect(source_volume, target_volume)
+        if source.directory and source.directory == target.directory:
+            raise DockerError(
+                f"{source_volume} and {target_volume} both use {source.directory}, "
+                "so replacing one could destroy the data of both"
             )
         temp_dir.mkdir(parents=True, exist_ok=True)
         # Under temp_dir so that Docker can mount it. If the restore fails, the
