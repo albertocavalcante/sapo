@@ -1,5 +1,8 @@
 # JFrog Artifactory OSS Docker Deployment: Critical Learnings and Improvements for sapo-cli
 
+> [!NOTE]
+> This is a record from July 2025, not a guide. sapo no longer writes a `system.yaml` in Docker mode and has no startup script, separate templates or diagnostic commands. See [Troubleshooting](./artifactory-oss-issues.md) instead.
+
 ## Date: July 30, 2025
 ## Context: Troubleshooting session with JFrog Artifactory OSS 7.111.9
 

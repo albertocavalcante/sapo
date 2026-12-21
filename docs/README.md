@@ -1,44 +1,9 @@
-# Sapo Documentation
+# Sapo documentation
 
-Welcome to the Sapo documentation! This directory contains comprehensive documentation for users, developers, and troubleshooting.
+- [User guide](./user-guide/README.md): install sapo, and every command
+- [Troubleshooting](./troubleshooting/artifactory-oss-issues.md): when Artifactory does not start
+- [Example `system.yaml`](./examples/oss-minimal-config.yaml): the settings that Artifactory OSS accepts, for a local installation
+- [Rules for AI assistants](./development/llm_rules.md)
+- [Notes from July 2025](./troubleshooting/artifactory-oss-learnings.md): how Artifactory OSS differs from Pro. Some of the proposals in it were never built.
 
-## 📁 Documentation Structure
-
-### [User Guide](./user-guide/)
-Documentation for end users of sapo-cli.
-- Installation guides
-- Configuration options
-- Command reference
-- Best practices
-
-### [Development](./development/)
-Technical documentation for developers working on sapo-cli.
-- [Artifactory Install Specification](./development/artifactory_install_spec.md) - Technical spec for installation modes
-- [Implementation Plan](./development/implementation_plan.md) - Original implementation planning
-- [LLM Rules](./development/llm_rules.md) - Rules for AI-assisted development
-- [Sapo Improvements Plan](./sapo-improvements-plan.md) - Latest improvements roadmap
-
-### [Troubleshooting](./troubleshooting/)
-Guides for resolving common issues.
-- [Artifactory OSS Learnings](./troubleshooting/artifactory-oss-learnings.md) - Critical learnings from OSS deployment issues
-
-### [Examples](./examples/)
-Example configurations and use cases.
-- Sample configurations for different scenarios
-- Docker Compose variations
-- Integration examples
-
-## Quick Links
-
-- [Main README](../README.md) - Project overview and quick start
-- [Contributing Guidelines](../CONTRIBUTING.md) - How to contribute to sapo
-- [Changelog](../CHANGELOG.md) - Version history and changes
-
-## 📖 Documentation Guidelines
-
-When adding new documentation:
-1. Place user-facing docs in `user-guide/`
-2. Place technical/development docs in `development/`
-3. Place troubleshooting guides in `troubleshooting/`
-4. Place example configurations in `examples/`
-5. Update this index when adding new documents
+See also the [main README](../README.md) and the [changelog](../CHANGELOG.md).

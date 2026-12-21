@@ -1,84 +1,93 @@
-# Sapo User Guide
+# Sapo user guide
 
-## Overview
+## Contents
 
-Sapo is a CLI tool for downloading and installing JFrog Artifactory OSS. This guide covers installation, configuration, and usage.
+1. [Install sapo](#install-sapo)
+2. [Choose a mode](#choose-a-mode)
+3. [Commands](#commands)
+4. [Volumes and backups](#volumes-and-backups)
 
-## Table of Contents
+## Install sapo
 
-1. [Getting Started](#getting-started)
-2. [Installation Modes](#installation-modes)
-3. [Configuration](#configuration)
-4. [Commands Reference](#commands-reference)
-5. [Best Practices](#best-practices)
-
-## Getting Started
-
-### Prerequisites
-- Python 3.13 or higher
-- Docker (for Docker installation mode)
-- Sufficient disk space (minimum 20GB recommended)
-
-### Quick Install
-```bash
-# Using pipx (recommended)
-pipx install sapo
-```
-
-## Installation Modes
-
-### Docker Mode (Recommended)
-The Docker mode provides a containerized installation.
+You need Python 3.13 and [pipx](https://pipx.pypa.io). Docker mode also needs Docker with the Compose plugin.
 
 ```bash
-# Basic installation with defaults
-sapo install --mode docker
-
-# Custom configuration
-sapo install --mode docker --port 8082
+pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git
 ```
 
-### Local Mode
-For installing the downloaded archive on the host system.
+> [!WARNING]
+> Do not run `pipx install sapo`. That name on PyPI belongs to a different project.
 
-```bash
-sapo install --mode local --version 7.111.9 --destination ~/tools/artifactory
-```
+## Choose a mode
 
-## Configuration
-Configuration files and templates are generated as needed by the selected mode.
+| | `--mode local` (default) | `--mode docker` |
+|---|---|---|
+| What you get | The files of Artifactory, extracted | Artifactory and PostgreSQL, running |
+| Where | `~/dev/tools`, or `SAPO_INSTALL_DIR` | `~/.jfrog/artifactory` |
+| Next step | Configure and start it yourself | Open http://localhost:8082/ui/ |
 
-## Commands Reference
+The [README](../../README.md#run-artifactory-in-docker) explains Docker mode: where the data is, upgrades and settings.
+
+## Commands
+
+`sapo COMMAND --help` lists every option.
 
 ### `sapo install`
-Install Artifactory with specified options.
-
-Options:
-- `--mode` - Installation mode (docker/direct)
-- `--edition` - Artifactory edition (oss/pro)
-- `--version` - Specific version to install
-- `--port` - HTTP port (default: 8082)
-- `--data-dir` - Data directory location
-
-### `sapo releases`
-List available Artifactory releases.
 
 ```bash
-sapo releases --limit 10
+# Download and extract Artifactory
+sapo install --version 7.111.22 --destination ~/tools/artifactory
+
+# Run Artifactory in Docker on another port
+sapo install --mode docker --port 8083
+```
+
+| Option | Mode | Meaning |
+|---|---|---|
+| `--version` | both | Artifactory version |
+| `--destination`, `--dest` | both | Directory to install to |
+| `--yes` | both | Do not ask for confirmation |
+| `--platform` | local | Download for `darwin`, `linux` or `windows` |
+| `--keep` | local | Keep the downloaded archive |
+| `--port` | docker | Port on this computer |
+| `--no-start` | docker | Only write the files |
+| `--use-volumes` | docker | Keep the data in named volumes |
+
+### `sapo releases`
+
+List the versions that you can install, newest first. `--limit 0` lists all of them.
+
+```bash
+sapo releases --limit 5
+```
+
+### `sapo info`
+
+Show where a version is downloaded from and installed to.
+
+```bash
+sapo info --version 7.111.22
 ```
 
 ### `sapo release-notes`
-Show where to read the release notes for a version. JFrog requires a login to read
-them, so sapo prints links instead, and exits with 1.
+
+Show where to read the release notes for a version. JFrog requires a login to read them, so sapo prints links instead, and exits with 1.
 
 ```bash
-sapo release-notes --version 7.111.9
+sapo release-notes --version 7.111.22
 ```
 
-## Best Practices
+## Volumes and backups
 
-1. **Always use Docker mode for production** - Provides better isolation and easier management
-2. **Regular backups** - Back up the data directory regularly
-3. **Monitor disk space** - Artifactory requires significant storage
-4. **Use PostgreSQL** - Better performance than Derby for production
-5. **Validate configuration** - Use `--validate-config` flag before installation
+```bash
+# See the volumes and their names
+sapo volume list
+
+# Save a volume to a file, and put it back
+sapo volume backup --name artifactory_data_1a2b3c4d --output ~/backups
+sapo volume restore --file ~/backups/backup.tar --name artifactory_data_1a2b3c4d
+```
+
+`sapo volume --help` lists the other commands, such as `migrate` and `delete`.
+
+Stop Artifactory before you back up or restore. Restoring replaces everything in the volume.
