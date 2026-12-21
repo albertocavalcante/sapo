@@ -15,14 +15,16 @@ More: [user guide](docs/user-guide/README.md) with the commands and options, [tr
 
 ## Installation
 
-You need Python 3.13 and [pipx](https://pipx.pypa.io).
+You need [uv](https://docs.astral.sh/uv/), which also brings Python when you have no suitable version.
 
 ```bash
-pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git
+uv tool install git+https://github.com/albertocavalcante/sapo.git
 ```
 
+[pipx](https://pipx.pypa.io) works too: `pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git`.
+
 > [!WARNING]
-> Do not run `pipx install sapo`. That name on PyPI belongs to a different project.
+> Do not install `sapo` from PyPI. That name on PyPI belongs to a different project.
 
 ## Quick start
 
@@ -98,11 +100,11 @@ The default destination is `~/dev/tools`, or `~\AppData\Local\Programs\Artifacto
 
 ## Development
 
-You need Python 3.13, [Poetry](https://python-poetry.org) 2 and [just](https://just.systems).
+You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems).
 
 ```bash
-poetry install
-poetry run sapo --help
+uv sync
+uv run sapo --help
 
 # Everything that the Quality workflow checks: lint, types and tests
 just check

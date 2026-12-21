@@ -8,10 +8,10 @@ on:
     branches: [main]
     paths: &paths
       - .github/workflows/docker-install.yml
-      - poetry.lock
       - pyproject.toml
       - sapo/cli/cli.py
       - sapo/cli/install_mode/**
+      - uv.lock
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -48,14 +48,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
+          version: "0.14.0"
 
       - name: Install sapo from its package
         run: |
-          pipx run "poetry==2.1.1" build --format wheel
-          pipx install --python python3.13 dist/*.whl
+          uv build --wheel
+          uv tool install --python 3.13 dist/*.whl
 
       - name: Install Artifactory
         run: |

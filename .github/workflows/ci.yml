@@ -28,7 +28,6 @@ defaults:
 
 env:
   PYTHON_VERSION: "3.13"
-  POETRY_VERSION: "2.1.1"
   BANDIT_VERSION: "1.9.4"
   SAFETY_VERSION: "3.8.1"
 
@@ -46,21 +45,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: python
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install Poetry
-        env:
-          PYTHON: ${{ steps.python.outputs.python-path }}
-        run: pipx install --python "$PYTHON" "poetry==$POETRY_VERSION"
+          version: "0.14.0"
 
       - name: Install dependencies
-        run: poetry install --no-interaction
+        run: uv sync --locked
 
       - name: Run tests with coverage
-        run: poetry run pytest --cov=sapo --cov-report=xml
+        run: uv run pytest --cov=sapo --cov-report=xml
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -79,23 +72,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: python
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          version: "0.14.0"
 
       - name: Look for insecure code
-        run: pipx run --spec "bandit==$BANDIT_VERSION" bandit --recursive sapo
+        run: uvx --python "$PYTHON_VERSION" "bandit==$BANDIT_VERSION" --recursive sapo
 
       # Safety runs in its own environment. As a dependency of this project it
       # would bring its own vulnerable dependencies into the lock file.
       - name: Look for vulnerable dependencies
         env:
           SAFETY_API_KEY: ${{ secrets.SAFETY_API_KEY }}
-          PYTHON: ${{ steps.python.outputs.python-path }}
-        run: |
-          pipx run --python "$PYTHON" --spec "safety==$SAFETY_VERSION" \
-            safety --stage cicd scan
+        run: uvx --python "$PYTHON_VERSION" "safety==$SAFETY_VERSION" --stage cicd scan
 
   build:
     name: Build
@@ -106,8 +95,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+
       - name: Build package
-        run: pipx run "poetry==$POETRY_VERSION" build
+        run: uv build
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
