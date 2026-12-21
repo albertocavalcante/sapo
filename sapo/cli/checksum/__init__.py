@@ -1,10 +1,12 @@
 """Checksum verification module."""
 
 import hashlib
+import re
 from pathlib import Path
 
 import requests
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
@@ -26,42 +28,48 @@ def calculate_sha256(file_path: Path) -> str:
     return sha256_hash.hexdigest()
 
 
-def verify_checksum(file_path: Path, expected_checksum_url: str) -> bool:
+def fetch_checksum(url: str) -> str | None:
     """
-    Verify the checksum of a file against a remote checksum.
-
-    Args:
-        file_path: Path to the file to verify
-        expected_checksum_url: URL to download the expected checksum from
+    Download the expected SHA256 checksum.
 
     Returns:
-        bool: True if checksum verification passed, False otherwise
+        The checksum, or None (after printing why) if it could not be fetched
     """
     try:
-        # Calculate SHA256 of the file
+        response = requests.get(url, timeout=30)
+    except requests.RequestException as e:
+        console.print(f"[red]Could not fetch the checksum: {escape(str(e))}[/]")
+        return None
+    if not response.ok:
+        console.print(
+            f"[red]Could not fetch the checksum: HTTP {response.status_code}[/]"
+        )
+        return None
+    checksum = response.text.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):  # such as a proxy's login page
+        console.print(f"[red]The answer from {escape(url)} is not a checksum[/]")
+        return None
+    return checksum
+
+
+def verify_checksum(file_path: Path, expected_checksum: str) -> bool:
+    """
+    Compare the SHA256 of a file with the expected checksum.
+
+    Returns:
+        True if they match; False (after printing why) otherwise
+    """
+    try:
         calculated_checksum = calculate_sha256(file_path)
-        if not calculated_checksum:
-            console.print("[red]Failed to calculate checksum[/]")
-            return False
-
-        # Get expected checksum from the server
-        response = requests.get(expected_checksum_url, timeout=30)  # 30 seconds timeout
-        if not response.ok:
-            console.print("[red]Failed to download checksum file[/]")
-            return False
-
-        expected_checksum = response.text.strip()
-
-        # Compare checksums
-        if calculated_checksum != expected_checksum:
-            console.print("[red]Checksum mismatch![/]")
-            console.print(f"Expected: {expected_checksum}")
-            console.print(f"Got:      {calculated_checksum}")
-            return False
-
-        console.print("[green]Checksum verification passed[/]")
-        return True
-
-    except Exception as e:
-        console.print(f"[red]Error verifying checksum: {e!s}[/]")
+    except OSError as e:
+        console.print(f"[red]Could not read the file to verify it: {escape(str(e))}[/]")
         return False
+
+    if calculated_checksum != expected_checksum:
+        console.print("[red]Checksum mismatch![/]")
+        console.print(f"Expected: {escape(expected_checksum)}")
+        console.print(f"Got:      {calculated_checksum}")
+        return False
+
+    console.print("[green]Checksum verification passed[/]")
+    return True

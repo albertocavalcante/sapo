@@ -1,10 +1,12 @@
 """Version listing and management module."""
 
+import re
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 
 import requests
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 
@@ -14,24 +16,25 @@ from sapo.cli.size import format_size
 console = Console()
 
 
+_VERSION_LINK = re.compile(r'href="(\d+(?:\.\d+)*)/')
+
+
 def parse_version_from_html(line: str) -> str | None:
     """
-    Parse version from HTML link line.
+    Parse a numeric version (such as 7.98.17) from an HTML link line.
 
     Args:
         line: HTML line containing version link
 
     Returns:
-        Optional[str]: Version string if found and valid, None otherwise
+        Optional[str]: Version string if the line links to one, None otherwise
     """
-    if 'href="' not in line or line.endswith('../"'):
-        return None
+    match = _VERSION_LINK.search(line)
+    return match[1] if match else None
 
-    version = line.split('href="')[1].split("/", maxsplit=1)[0]
-    if not version[0].isdigit():
-        return None
 
-    return version
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def get_package_info(url: str) -> tuple[str | None, str | None, str]:
@@ -49,7 +52,11 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
         if response.status_code == HTTPStatus.OK:
             # Format size
             content_length = response.headers.get("content-length")
-            size_str = format_size(int(content_length)) if content_length else "N/A"
+            size_str = (
+                format_size(int(content_length))
+                if content_length and content_length.isdecimal()
+                else "N/A"
+            )
 
             # Format timestamp
             last_modified = response.headers.get("last-modified")
@@ -58,7 +65,7 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
                     dt = parsedate_to_datetime(last_modified)
                     timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
                 except ValueError:
-                    timestamp = last_modified
+                    timestamp = escape(last_modified)
             else:
                 timestamp = "Unknown"
 
@@ -67,10 +74,10 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
             size_str = "N/A"
             timestamp = "N/A"
             status = f"[red]Not Available ({response.status_code})[/]"
-    except Exception as e:
+    except requests.RequestException as e:
         size_str = "N/A"
         timestamp = "N/A"
-        status = f"[red]Error: {e!s}[/]"
+        status = f"[red]Error: {escape(str(e))}[/]"
 
     return size_str, timestamp, status
 
@@ -88,23 +95,15 @@ def get_available_versions(base_url: str) -> list[str]:
     Raises:
         requests.exceptions.RequestException: If versions cannot be fetched
     """
-    try:
-        response = requests.get(f"{base_url}/jfrog-artifactory-oss/", timeout=30)
-        response.raise_for_status()
-    except Exception as e:
-        raise requests.exceptions.RequestException(
-            f"Error fetching versions: {e!s}"
-        ) from e
+    response = requests.get(f"{base_url}/jfrog-artifactory-oss/", timeout=30)
+    response.raise_for_status()
 
-    versions: list[str] = []
-    for line in response.text.splitlines():
-        version = parse_version_from_html(line)
-        if version:
-            versions.append(version)
-
-    # Sort versions semantically in descending order
-    versions.sort(key=lambda v: [int(x) for x in v.split(".")], reverse=True)
-    return versions
+    versions = {
+        version
+        for line in response.text.splitlines()
+        if (version := parse_version_from_html(line))
+    }
+    return sorted(versions, key=_version_key, reverse=True)
 
 
 def display_versions_table(

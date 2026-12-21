@@ -1,8 +1,13 @@
 """JFrog Artifactory OSS installer module."""
 
 import os
+import signal
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
+from types import FrameType
 
 import requests
 import semver
@@ -12,13 +17,16 @@ from rich.console import Console
 from rich.markup import escape
 
 from .archive import ArchiveError, extract_archive
-from .checksum import verify_checksum
-from .cleanup import register_temp_file, setup_signal_handlers
+from .checksum import fetch_checksum, verify_checksum
 from .download import download_file
 from .platform import Platform, get_current_platform
 from .version import display_versions_table, get_available_versions
 
 console = Console()
+
+BASE_URL = (
+    "https://releases.jfrog.io/artifactory/bintray-artifactory/org/artifactory/oss"
+)
 
 
 class ArtifactoryPackage(BaseModel):
@@ -35,6 +43,18 @@ class ArtifactoryPackage(BaseModel):
         """Get the filename for the package."""
         extension = "zip" if self.platform == Platform.WINDOWS else "tar.gz"
         return f"jfrog-artifactory-oss-{self.version}-{self.platform.value}.{extension}"
+
+
+def validate_version(version: str) -> None:
+    """Raise ValueError unless `version` is a plain X.Y.Z version."""
+    if not version:
+        raise ValueError("Version must be a non-empty string")
+    try:
+        semver.Version.parse(version)
+    except ValueError:
+        raise ValueError(
+            "Version must be in format X.Y.Z where X, Y, and Z are numbers"
+        ) from None
 
 
 def get_default_dest_dir(platform: Platform) -> Path:
@@ -84,16 +104,7 @@ class ArtifactoryConfig:
         Raises:
             ValueError: If version is invalid or empty
         """
-        if not version:
-            raise ValueError("Version must be a non-empty string")
-
-        try:
-            # Parse version to validate format
-            semver.Version.parse(version)
-        except ValueError:
-            raise ValueError(
-                "Version must be in format X.Y.Z where X, Y, and Z are numbers"
-            ) from None
+        validate_version(version)
 
         self.version = version
         self.platform = platform or get_current_platform()
@@ -101,7 +112,7 @@ class ArtifactoryConfig:
         self.keep_archive = keep_archive
         self.verify_checksum = verify_checksum
         self.verbose = verbose
-        self.base_url = "https://releases.jfrog.io/artifactory/bintray-artifactory/org/artifactory/oss"
+        self.base_url = BASE_URL
 
     @property
     def package(self) -> ArtifactoryPackage:
@@ -124,6 +135,73 @@ class ArtifactoryConfig:
         return self.dest_dir / self.package.filename
 
 
+_INTERRUPT_SIGNALS = [
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+]
+
+
+@contextmanager
+def _signals_as_interrupt() -> Generator[None]:
+    """Make SIGTERM and SIGHUP behave like Ctrl+C so that `finally` blocks run.
+
+    Signals that are ignored stay ignored: `nohup` relies on that.
+    """
+    previous = {
+        sig: handler
+        for sig in _INTERRUPT_SIGNALS
+        if (handler := signal.getsignal(sig)) != signal.SIG_IGN
+    }
+
+    def raise_interrupt(_signum: int, _frame: FrameType | None) -> None:
+        # A closing terminal can send more than one, which would stop the cleanup
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    for sig in previous:
+        signal.signal(sig, raise_interrupt)
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _download(url: str, archive: Path) -> None:
+    console.print("\nDownloading package...")
+    if not download_file(url, archive):
+        console.print("[red]Failed to download package[/red]")
+        raise typer.Exit(1)
+
+
+def _keep(archive: Path, target: Path) -> Path:
+    """Move a verified archive to its final name, with normal permissions."""
+    umask = os.umask(0)
+    os.umask(umask)
+    archive.chmod(0o666 & ~umask)
+    return archive.replace(target)
+
+
+def _extract(config: ArtifactoryConfig, archive: Path, staging: Path) -> None:
+    """Extract beside the target and rename, so that no partial install appears."""
+    console.print("\nExtracting archive...")
+    target = config.extract_path
+    fresh = not target.exists()
+    destination = staging / "extract" if fresh else target
+    try:
+        extract_archive(archive, destination, verbose=config.verbose)
+    except (ArchiveError, KeyboardInterrupt) as e:
+        if not fresh:
+            console.print(f"[red]{escape(str(target))} may be incomplete[/red]")
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        console.print(f"[red]Failed to extract archive: {escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
+    if fresh:
+        destination.rename(target)
+    console.print(f"Extracted to {escape(str(target))}")
+
+
 def install_artifactory(
     version: str,
     platform: Platform | None = None,
@@ -135,19 +213,20 @@ def install_artifactory(
 ) -> None:
     """Install Artifactory OSS.
 
+    The expected checksum is fetched first. The archive is downloaded to a private
+    staging directory and only gets its final name, replacing any earlier archive,
+    once verified and only with `keep_archive`. Staging is always removed, also
+    when the installation fails or is interrupted.
+
     Args:
         version: Package version
-        platform: Target platform
+        platform: Target platform (default: the current one)
         destination: Installation directory
         keep_archive: Whether to keep downloaded archive
         verify_checksum_enabled: Whether to verify package checksum
         non_interactive: Skip confirmation prompts if True
         verbose: Whether to show verbose extraction logs
     """
-    # Setup signal handlers
-    setup_signal_handlers()
-
-    # Create config
     config = ArtifactoryConfig(
         version=version,
         platform=platform,
@@ -156,92 +235,63 @@ def install_artifactory(
         verify_checksum=verify_checksum_enabled,
         verbose=verbose,
     )
-
-    # Show installation info
     show_info(config)
 
-    # Confirm installation unless in non-interactive mode
-    if not non_interactive and not typer.confirm(
-        "Do you want to proceed with the installation?"
-    ):
-        raise typer.Exit()
+    with _signals_as_interrupt():
+        if not non_interactive and not typer.confirm(
+            "Do you want to proceed with the installation?"
+        ):
+            raise typer.Exit()
 
-    # Download package
-    console.print("\nDownloading package...")
-    if not download_file(config.download_url, config.download_path):
-        console.print("[red]Failed to download package[/red]")
-        raise typer.Exit(1)
+        expected = None
+        if config.verify_checksum:
+            expected = fetch_checksum(f"{config.download_url}.sha256")
+            if expected is None:
+                raise typer.Exit(1)
 
-    # Register download path for cleanup
-    register_temp_file(config.download_path)
-
-    # Verify checksum if enabled
-    if config.verify_checksum:
-        console.print("\nVerifying checksum...")
-        if not verify_checksum(config.download_path, f"{config.download_url}.sha256"):
-            console.print("[red]Checksum verification failed[/red]")
-            raise typer.Exit(1)
-
-    # Extract archive
-    console.print("\nExtracting archive...")
-    try:
-        extract_archive(
-            config.download_path, config.extract_path, verbose=config.verbose
-        )
-    except ArchiveError as e:
-        console.print(f"[red]Failed to extract archive: {escape(str(e))}[/red]")
-        raise typer.Exit(1) from e
-
-    try:
-        console.print(f"\nChecking extract path: {config.extract_path}")
-        if config.extract_path.exists():
-            file_count = 0
-            dir_count = 0
-            for item in config.extract_path.iterdir():
-                if item.is_file():
-                    file_count += 1
-                elif item.is_dir():
-                    dir_count += 1
-            console.print(
-                f"Extract path contains {file_count} files and {dir_count} directories."
-            )
-        else:
-            console.print("[red]Extract path does not exist![/red]")
-    except Exception as e:
-        console.print(f"[yellow]Error checking extract path: {e!s}[/yellow]")
-
-    if not config.keep_archive:
         try:
-            config.download_path.unlink()
-        except Exception as e:
-            console.print(f"[yellow]Warning: Could not remove archive: {e}[/yellow]")
+            config.dest_dir.mkdir(parents=True, exist_ok=True)
+            staging_dir = tempfile.TemporaryDirectory(
+                dir=config.dest_dir, prefix=".sapo-"
+            )
+        except OSError as e:
+            console.print(
+                f"[red]Cannot write to {escape(str(config.dest_dir))}: {escape(str(e))}[/red]"
+            )
+            raise typer.Exit(1) from e
+
+        with staging_dir:
+            staging = Path(staging_dir.name)
+            archive = staging / config.package.filename
+            _download(config.download_url, archive)
+            if expected is not None:
+                console.print("\nVerifying checksum...")
+                if not verify_checksum(archive, expected):
+                    raise typer.Exit(1)
+            if config.keep_archive:
+                archive = _keep(archive, config.download_path)
+            _extract(config, archive, staging)
 
     console.print("\n[green]Installation completed successfully![/green]")
 
 
 def list_versions(limit: int = 10) -> None:
     """List available Artifactory versions with size and timestamp information."""
+    current_platform = get_current_platform()
     try:
-        # Get current platform and config
-        current_platform = get_current_platform()
-        config = ArtifactoryConfig(version="7.98.17", platform=current_platform)
-
-        # Get available versions
-        versions = get_available_versions(config.base_url)
-
-        # Display versions table
-        package_pattern = (
-            "jfrog-artifactory-oss-{version}-"
-            + current_platform.value
-            + (".zip" if current_platform == Platform.WINDOWS else ".tar.gz")
-        )
-        display_versions_table(
-            config.base_url, versions, current_platform, package_pattern, limit
-        )
-
-    except Exception as e:
-        console.print(f"[bold red]Error fetching versions: {e!s}[/]")
+        versions = get_available_versions(BASE_URL)
+    except requests.RequestException as e:
+        console.print(f"[bold red]Error fetching versions: {escape(str(e))}[/]")
         raise typer.Exit(code=1) from e
+
+    extension = "zip" if current_platform == Platform.WINDOWS else "tar.gz"
+    display_versions_table(
+        BASE_URL,
+        versions,
+        current_platform,
+        f"jfrog-artifactory-oss-{{version}}-{current_platform.value}.{extension}",
+        limit,
+    )
 
 
 def show_info(config: ArtifactoryConfig) -> None:
@@ -250,7 +300,7 @@ def show_info(config: ArtifactoryConfig) -> None:
     console.print()
 
     # Check URL format
-    console.print(f"Base URL: [cyan]{config.base_url}[/]")
+    console.print(f"Base URL: [cyan]{escape(config.base_url)}[/]")
 
     pkg = config.package
     download_url = config.download_url
@@ -263,14 +313,14 @@ def show_info(config: ArtifactoryConfig) -> None:
             if response.status_code == HTTPStatus.OK
             else f"[red]Not Available ({response.status_code})[/]"
         )
-    except Exception as e:
-        status = f"[red]Error: {e!s}[/]"
+    except requests.RequestException as e:
+        status = f"[red]Error: {escape(str(e))}[/]"
 
     console.print(f"Platform: [blue]{config.platform.value}[/]")
-    console.print(f"  Filename: {pkg.filename}")
-    console.print(f"  URL: {download_url}")
+    console.print(f"  Filename: {escape(pkg.filename)}")
+    console.print(f"  URL: {escape(download_url)}")
     console.print(f"  Status: {status}")
-    console.print(f"  Destination: {config.dest_dir}")
-    console.print(f"  Extract Path: {config.extract_path}")
+    console.print(f"  Destination: {escape(str(config.dest_dir))}")
+    console.print(f"  Extract Path: {escape(str(config.extract_path))}")
     console.print(f"  Keep Archive: {'Yes' if config.keep_archive else 'No'}")
     console.print(f"  Verify Checksum: {'Yes' if config.verify_checksum else 'No'}")

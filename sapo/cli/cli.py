@@ -22,6 +22,7 @@ from .artifactory import (
     install_artifactory,
     list_versions,
     show_info,
+    validate_version,
 )
 from .console import SapoConsole
 from .install_mode import InstallMode
@@ -61,19 +62,26 @@ def _drop_none[T](**options: T | None) -> dict[str, T]:
     return {name: value for name, value in options.items() if value is not None}
 
 
+def _check_version(version: str) -> None:
+    try:
+        validate_version(version)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--version") from e
+
+
 @app.command()
 def install(
     version: str = typer.Option(
         "7.111.9", "--version", "-v", help="Artifactory version to install"
     ),
-    mode: InstallMode | None = typer.Option(
-        None, "--mode", "-m", help="Installation mode (docker, local, helm)"
+    mode: InstallMode = typer.Option(
+        InstallMode.LOCAL, "--mode", "-m", help="Installation mode"
     ),
-    platform: Platform = typer.Option(
-        Platform.DARWIN,
+    platform: Platform | None = typer.Option(
+        None,
         "--platform",
         "-p",
-        help="Platform to download (for local mode)",
+        help="Platform to download (local mode only, default: this machine's)",
     ),
     destination: Path | None = typer.Option(
         None,
@@ -83,7 +91,7 @@ def install(
         help="Destination directory (defaults to $HOME/dev/tools for local, $HOME/.jfrog/artifactory for docker)",
     ),
     port: int = typer.Option(
-        8082, "--port", help="External port for Docker or Helm installation"
+        8082, "--port", help="External port for Docker installation"
     ),
     keep_archive: bool = typer.Option(
         False,
@@ -163,20 +171,22 @@ def install(
 ) -> None:
     """Download and install JFrog Artifactory OSS.
 
-    Installs Artifactory using the specified installation mode (local, docker, or helm).
+    Installs Artifactory using the specified installation mode (local or docker).
     For local installation, it downloads the specified version, verifies its checksum,
     and extracts it to the destination directory.
     For Docker installation, it generates docker-compose files and configuration.
     """
-    if mode != InstallMode.DOCKER:
-        install_artifactory(
-            version=version,
-            platform=platform,
-            destination=destination,
-            keep_archive=keep_archive,
-            non_interactive=yes,
-            verbose=verbose,
-        )
+    if mode == InstallMode.LOCAL:
+        _check_version(version)
+        with _exit_on_error("Installation failed", debug=debug):
+            install_artifactory(
+                version=version,
+                platform=platform,
+                destination=destination,
+                keep_archive=keep_archive,
+                non_interactive=yes,
+                verbose=verbose,
+            )
         return
 
     volume_sizes = _drop_none(
@@ -235,8 +245,8 @@ def info(
     Displays configuration information, download URLs, and other details
     about the specified Artifactory version.
     """
-    config = ArtifactoryConfig(version=version)
-    show_info(config)
+    _check_version(version)
+    show_info(ArtifactoryConfig(version=version))
 
 
 @app.command(name="release-notes")

@@ -11,7 +11,6 @@ class InstallMode(StrEnum):
 
     LOCAL = "local"
     DOCKER = "docker"
-    HELM = "helm"
 
 
 __all__ = ["InstallMode"]
