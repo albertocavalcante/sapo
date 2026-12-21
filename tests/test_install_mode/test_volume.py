@@ -260,6 +260,31 @@ class TestBackupAndRestore:
 
         assert target.stat().st_mode & 0o777 == 0o700
 
+    def test_restore_of_a_handmade_archive_keeps_the_mode(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """An archive without an entry for the volume itself changes only files."""
+        target = docker.add_volume("target", old="x")
+        target.chmod(0o700)
+        (tmp_path / "a").write_text("1")
+        with tarfile.open(tmp_path / "hand.tar", "w") as tar:
+            tar.add(tmp_path / "a", "a")
+
+        manager.restore_volume(tmp_path / "hand.tar", "target")
+
+        assert docker.files("target") == {"a": "1"}
+        assert target.stat().st_mode & 0o777 == 0o700
+
+    def test_leftovers_of_a_restore_are_not_backed_up(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """An interrupted restore does not affect later ones."""
+        (docker.add_volume("v", a="1") / ".sapo-restore").mkdir()
+
+        manager.restore_volume(manager.backup_volume("v", tmp_path), "v")
+
+        assert docker.files("v") == {"a": "1"}
+
     @pytest.mark.parametrize("absolute", [True, False])
     def test_restore_needs_an_existing_volume(
         self,

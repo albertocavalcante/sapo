@@ -30,19 +30,24 @@ LABEL_PREFIX = "com.jfrog.artifactory"
 HELPER_IMAGE = "alpine"
 
 # Helper container scripts. File names arrive as "$1", never as script text.
-BACKUP_SCRIPT = 'tar {flags} "/backup/$1" -C /source .'
-# Extract next to the old data and replace it only when that worked. The last copy
-# has nothing left to copy except the owner and mode of the volume itself.
+BACKUP_SCRIPT = 'tar {flags} "/backup/$1" --exclude ./.sapo-restore -C /source .'
+# Extract next to the old data and replace it only when that worked. The first and
+# last copies are only about the owner and mode of the volume itself, which some
+# archives do not contain.
 RESTORE_SCRIPT = """
 set -e
 new=/target/.sapo-restore
 rm -rf "$new"
 mkdir "$new"
+tar -cf - --no-recursion -C /target . | tar -xf - -C "$new"
 tar {flags} "/backup/$1" -C "$new" || {{ rm -rf "$new"; exit 1; }}
+rm -rf "$new/.sapo-restore"
+trap 'echo "Stopped while replacing the data. Restore the backup again." >&2' EXIT
 find /target -mindepth 1 -maxdepth 1 ! -name .sapo-restore -exec rm -rf {{}} +
 find "$new" -mindepth 1 -maxdepth 1 -exec mv {{}} /target/ \\;
 cp -a "$new/." /target/
 rmdir "$new"
+trap - EXIT
 """
 USAGE_SCRIPT = "du -sh /volume/* /volume/.[!.]* 2>/dev/null || true"
 
