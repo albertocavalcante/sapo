@@ -170,13 +170,13 @@ class TestInstall:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """People run these as root, so the path must be exact and quoted."""
-        path = tmp_path / "x[old] y[/z]"
+        path = tmp_path / ("long" * 30) / "x[old] y[/z]"
 
         path.mkdir(parents=True)
         set_directory_permissions(path, "1:1")
 
-        output = capsys.readouterr().out.replace("\n", "")
-        assert f"sudo chown -R 1:1 '{path}'" in output
+        lines = capsys.readouterr().out.splitlines()
+        assert f"sudo chown -R 1:1 '{path}'" in lines
 
     def test_volume_options(self, docker: FakeDocker, tmp_path: Path) -> None:
         """Sizes and host paths reach Docker."""

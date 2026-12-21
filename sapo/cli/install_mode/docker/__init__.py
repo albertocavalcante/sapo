@@ -4,6 +4,7 @@ This module handles Docker-based installation of Artifactory OSS,
 generating the necessary docker-compose.yml and system.yaml files.
 """
 
+import shlex
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -111,7 +112,10 @@ def install_docker(
         console.print("[bold green]Artifactory is now running![/]")
     else:
         console.print("\n[bold]To start Artifactory, run:[/]")
-        console.print(f"cd {escape(str(compose_dir))} && docker compose up -d")
+        console.print(
+            f"cd {escape(shlex.quote(str(compose_dir)))} && docker compose up -d",
+            soft_wrap=True,
+        )
     _show_access(console, config, use_named_volumes)
 
 
@@ -208,7 +212,10 @@ def _start(
         console.print("2. Ensure sufficient disk space and permissions")
         console.print("3. Examine the logs: docker logs artifactory")
         console.print("\n[bold]To see the full output, run:[/]")
-        console.print(f"cd {escape(str(manager.compose_dir))} && docker compose up")
+        console.print(
+            f"cd {escape(shlex.quote(str(manager.compose_dir)))} && docker compose up",
+            soft_wrap=True,
+        )
         if not non_interactive and typer.confirm(
             "Would you like to clean up the failed containers?", default=True
         ):

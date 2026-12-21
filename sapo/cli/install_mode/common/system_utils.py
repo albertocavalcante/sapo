@@ -93,7 +93,7 @@ def set_directory_permissions(
             "[yellow]Please run the following commands with sudo to set proper permissions:[/]"
         )
         for cmd in instructions:
-            console.print(f"[yellow]sudo {escape(cmd)}[/]")
+            console.print(f"[yellow]sudo {escape(cmd)}[/]", soft_wrap=True)
 
         return (
             OperationStatus.SKIPPED,

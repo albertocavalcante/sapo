@@ -328,11 +328,13 @@ class DockerFileManager:
             )
             self.console.print("[yellow]You may need to manually set permissions:[/]")
             self.console.print(
-                f"[yellow]sudo chown -R 1030:1030 {escape(shlex.quote(str(self.config.data_dir)))}[/]"
+                f"[yellow]sudo chown -R 1030:1030 {escape(shlex.quote(str(self.config.data_dir)))}[/]",
+                soft_wrap=True,
             )
             if platform.system() == "Darwin":  # macOS
                 self.console.print(
-                    f"[yellow]sudo chmod -R 777 {escape(shlex.quote(str(self.config.data_dir)))}[/]"
+                    f"[yellow]sudo chmod -R 777 {escape(shlex.quote(str(self.config.data_dir)))}[/]",
+                    soft_wrap=True,
                 )
         else:
             self.console.print(
