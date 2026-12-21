@@ -1,6 +1,7 @@
 """Tests for volume management, run against directories instead of Docker."""
 
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -327,10 +328,11 @@ class TestBackupAndRestore:
         docker.add_volume("a", x="1")
         docker.add_volume("b")
 
-        def refuse(_: Path) -> None:
+        def refuse(*_: object, **__: object) -> None:
             raise PermissionError("not yours")
 
-        monkeypatch.setattr(Path, "unlink", refuse)
+        monkeypatch.setattr(os, "unlink", refuse)
+        monkeypatch.setattr(os, "rmdir", refuse)
         manager.migrate_data("a", "b", tmp_path / "temp")
 
         assert docker.files("b") == {"x": "1"}
@@ -349,6 +351,97 @@ class TestBackupAndRestore:
         assert labels is not None
         assert labels[f"{LABEL}.restored-from"] == "source"
         assert labels[f"{LABEL}.backup-file"] == backup.name
+
+    @pytest.mark.parametrize(
+        ("source", "renamed"),
+        [
+            ("artifactory_data_20260101", "artifactory_data_20260101"),
+            ("artifactory_data_20260101", "mine"),
+            ("artifactory_data_20260101", "my.vol"),
+        ],
+    )
+    def test_restored_from_names_the_original_volume(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        source: str,
+        renamed: str,
+    ) -> None:
+        """The label holds the whole volume name, or the file name if renamed."""
+        docker.add_volume(source, a="1")
+        backup = manager.backup_volume(source, tmp_path, compress=True)
+        if renamed != source:
+            backup = backup.rename(tmp_path / f"{renamed}.tar.gz")
+
+        name = manager.restore_to_new_volume(backup, VolumeType.DATA)
+
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels[f"{LABEL}.restored-from"] == renamed
+
+    def test_tgz_backup_name(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """A .tgz file made by sapo's naming scheme gives its volume name."""
+        docker.add_volume("a.b", x="1")
+        backup = manager.backup_volume("a.b", tmp_path, compress=True)
+        backup = backup.rename(tmp_path / "a.b_20260101000000.tgz")
+
+        name = manager.restore_to_new_volume(backup, VolumeType.DATA)
+
+        labels = docker.labels[name]
+        assert labels is not None
+        assert labels[f"{LABEL}.restored-from"] == "a.b"
+
+    def test_migrate_to_itself_is_refused(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The only copy of the data is never replaced by its own archive."""
+        docker.add_volume("a", x="1")
+        calls = len(docker.calls)
+
+        with pytest.raises(DockerError, match="both a"):
+            manager.migrate_data("a", "a", tmp_path / "temp")
+
+        assert len(docker.calls) == calls
+        assert docker.files("a") == {"x": "1"}
+
+    def test_migrate_does_not_report_the_scratch_backup(
+        self, docker: FakeDocker, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        """Only the restore is reported, as the backup is deleted at once."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b")
+        loud = VolumeManager(Console(), docker=docker)
+
+        loud.migrate_data("a", "b", tmp_path / "temp")
+
+        out = capsys.readouterr().out
+        assert "restore completed" in out
+        assert "backup completed" not in out
+
+    def test_stuck_scratch_directory_is_reported(
+        self,
+        docker: FakeDocker,
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A failed cleanup is a warning that names the directory."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b")
+
+        def refuse(*_: object, **__: object) -> None:
+            raise PermissionError("not yours")
+
+        monkeypatch.setattr(os, "unlink", refuse)
+        monkeypatch.setattr(os, "rmdir", refuse)
+        VolumeManager(Console(), docker=docker).migrate_data(
+            "a", "b", tmp_path / "temp"
+        )
+
+        assert "Could not remove temporary backup" in capsys.readouterr().out
 
     def test_failed_restore_removes_the_new_volume(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
@@ -369,7 +462,21 @@ class TestBackupAndRestore:
         manager.migrate_data("a", "b", tmp_path / "temp")
 
         assert docker.files("b") == docker.files("a") == {"x": "1"}
-        assert not list((tmp_path / "temp").glob("*.tar*"))
+        assert list((tmp_path / "temp").iterdir()) == []
+
+    def test_failed_migration_leaves_nothing_and_keeps_the_source(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """The temporary copy goes, the source volume is untouched."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b")
+        docker.failures["/target"] = "disk full"
+
+        with pytest.raises(DockerError, match="disk full"):
+            manager.migrate_data("a", "b", tmp_path / "temp")
+
+        assert docker.files("a") == {"x": "1"}
+        assert list((tmp_path / "temp").iterdir()) == []
 
 
 class TestUnknownVolume:

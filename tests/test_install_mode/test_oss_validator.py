@@ -1,5 +1,11 @@
 """Tests for Artifactory OSS configuration validator."""
 
+import secrets
+from pathlib import Path
+
+import pytest
+import yaml
+
 from sapo.cli.install_mode.validator.oss_validator import ArtifactoryOSSValidator
 
 
@@ -450,3 +456,131 @@ class TestArtifactoryOSSValidator:
         # Test non-existing values
         assert validator._get_value(config, "non_existing") is None
         assert validator._get_value(config, "nested.non_existing") is None
+
+
+def _config(**shared: object) -> dict[str, object]:
+    return {"configVersion": 1, "shared": shared}
+
+
+class TestJoinKeyAndNulls:
+    """Keys that sapo generates, empty values and wrong types."""
+
+    @pytest.mark.parametrize("key", ["ab12" * 8, "AB12" * 16])
+    def test_plain_hex_join_key(self, key: str) -> None:
+        """Sapo's own 32 character key, and 64 characters, are accepted."""
+        config = _config(
+            security={"joinKey": key},
+            node={"id": "n"},
+            database={"type": "derby"},
+        )
+
+        assert ArtifactoryOSSValidator().validate(config).is_valid
+
+    @pytest.mark.parametrize("key", ["ab12" * 7, "xy12" * 8, ""])
+    def test_bad_plain_join_key(self, key: str) -> None:
+        """Wrong length, non-hex and empty keys are rejected."""
+        config = _config(
+            security={"joinKey": key},
+            node={"id": "n"},
+            database={"type": "derby"},
+        )
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert any("joinKey format" in e for e in result.errors)
+
+    def test_sample_with_generated_join_key_is_valid(self) -> None:
+        """A config like the one sapo writes passes its own validator."""
+        text = f"""
+configVersion: 1
+shared:
+  security:
+    joinKey: "{secrets.token_hex(16)}"
+  node:
+    id: art1
+    ip: localhost
+    haEnabled: false
+  database:
+    type: postgresql
+    driver: org.postgresql.Driver
+    url: jdbc:postgresql://postgres:5432/artifactory
+    username: artifactory
+    password: secret
+"""
+        result = ArtifactoryOSSValidator().validate(yaml.safe_load(text))
+
+        assert result.errors == []
+        assert result.warnings == []
+
+    def test_empty_and_boolean_required_values_are_errors(self) -> None:
+        """An empty string or true is not a usable setting."""
+        config = {
+            "configVersion": True,
+            "shared": {
+                "security": {"joinKey": "a.b.c"},
+                "node": {"id": ""},
+                "database": {"type": "derby"},
+            },
+        }
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert len(result.errors) == 2
+        assert any("configVersion" in e for e in result.errors)
+        assert any("node.id' must not be empty" in e for e in result.errors)
+
+    @pytest.mark.parametrize("empty", [None, ""])
+    def test_postgresql_settings_must_have_values(self, empty: object) -> None:
+        """Present but empty PostgreSQL settings are errors."""
+        config = _config(
+            security={"joinKey": "a.b.c"},
+            node={"id": "n"},
+            database={
+                "type": "postgresql",
+                "driver": empty,
+                "url": empty,
+                "username": empty,
+                "password": empty,
+            },
+        )
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert len([e for e in result.errors if "PostgreSQL requires" in e]) == 4
+
+    def test_null_required_values_are_errors(self) -> None:
+        """A key that is present but null is as bad as a missing one."""
+        config = {
+            "configVersion": None,
+            "shared": {
+                "security": {"joinKey": None},
+                "node": {"id": None},
+                "database": {"type": None},
+            },
+        }
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert len(result.errors) == 4
+        assert all("must not be empty" in e for e in result.errors)
+
+    def test_wrong_type_of_recommended_value_warns(self) -> None:
+        """Declared types of recommended keys are checked."""
+        config = _config(
+            security={"joinKey": "a.b.c"},
+            node={"id": "n", "haEnabled": "no"},
+            database={"type": "derby"},
+        )
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert result.is_valid
+        assert any("haEnabled' must be of type bool" in w for w in result.warnings)
+
+    def test_documented_minimal_config_is_valid(self) -> None:
+        """The example in the docs passes."""
+        path = Path(__file__).parents[2] / "docs/examples/oss-minimal-config.yaml"
+
+        result = ArtifactoryOSSValidator().validate(yaml.safe_load(path.read_text()))
+
+        assert result.errors == []

@@ -6,6 +6,8 @@ when it cannot complete.
 """
 
 import datetime
+import re
+import tempfile
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from pathlib import Path
@@ -42,7 +44,7 @@ mkdir "$new"
 tar -cf - --no-recursion -C /target . | tar -xpf - -C "$new"
 tar {flags} "/backup/$1" -C "$new" || {{ rm -rf "$new"; exit 1; }}
 rm -rf "$new/.sapo-restore"
-trap 'echo "Stopped while replacing the data. Restore the backup again." >&2' EXIT
+trap 'echo "Stopped while replacing the data. Run this command again." >&2' EXIT
 find /target -mindepth 1 -maxdepth 1 ! -name .sapo-restore -exec rm -rf {{}} +
 find "$new" -mindepth 1 -maxdepth 1 -exec mv {{}} /target/ \\;
 cp -a "$new/." /target/
@@ -106,6 +108,24 @@ def _now() -> datetime.datetime:
 
 def _timestamp() -> str:
     return _now().strftime("%Y%m%d%H%M%S")
+
+
+_BACKUP_NAME = re.compile(r"(?P<volume>.+)_\d{14}\.(tar(\.gz)?|tgz)")
+
+
+def _source_volume(backup_file: Path) -> str:
+    """Name the volume a backup file was made from.
+
+    Backup files are called `<volume>_<timestamp>.tar[.gz]`. A renamed file
+    gives its name without extensions.
+    """
+    match = _BACKUP_NAME.fullmatch(backup_file.name)
+    if match:
+        return match["volume"]
+    name = backup_file.name
+    for suffix in (".tar.gz", ".tgz", ".tar"):
+        name = name.removesuffix(suffix)
+    return name
 
 
 def _human_size(size: float) -> str:
@@ -266,6 +286,23 @@ class VolumeManager:
         Returns:
             Path: The backup file
         """
+        backup_file = self._backup(volume_name, backup_path, compress)
+        self.console.print(
+            "[green]Volume metadata saved to:[/] "
+            f"{escape(str(self._metadata_file(backup_file)))}"
+        )
+        self.console.print(
+            f"[green]Volume backup completed:[/] {escape(str(backup_file))}"
+        )
+        return backup_file
+
+    @staticmethod
+    def _metadata_file(backup_file: Path) -> Path:
+        stem = backup_file.name.removesuffix(".gz").removesuffix(".tar")
+        return backup_file.with_name(f"{stem}_metadata.json")
+
+    def _backup(self, volume_name: str, backup_path: Path, compress: bool) -> Path:
+        """Write a backup and its metadata file without reporting on them."""
         # `docker run -v` would silently create a missing volume
         [volume] = self._inspect(volume_name)
 
@@ -284,13 +321,8 @@ class VolumeManager:
         if not backup_file.is_file():
             raise DockerError(f"Docker cannot write to {backup_path} on this computer")
 
-        metadata_file = backup_path / f"{stem}_metadata.json"
-        metadata_file.write_text(volume.model_dump_json(by_alias=True, indent=2))
-        self.console.print(
-            f"[green]Volume metadata saved to:[/] {escape(str(metadata_file))}"
-        )
-        self.console.print(
-            f"[green]Volume backup completed:[/] {escape(str(backup_file))}"
+        self._metadata_file(backup_file).write_text(
+            volume.model_dump_json(by_alias=True, indent=2)
         )
         return backup_file
 
@@ -332,7 +364,7 @@ class VolumeManager:
             f"restored_{timestamp}",
             labels={
                 # Original volume name, taken from the backup file name
-                f"{LABEL_PREFIX}.restored-from": backup_file.name.split("_")[0],
+                f"{LABEL_PREFIX}.restored-from": _source_volume(backup_file),
                 f"{LABEL_PREFIX}.restored-at": _now().isoformat(),
                 f"{LABEL_PREFIX}.backup-file": backup_file.name,
             },
@@ -462,13 +494,22 @@ class VolumeManager:
             target_volume: Target volume name
             temp_dir: Temporary directory for backup
         """
-        backup_file = self.backup_volume(source_volume, temp_dir, compress=True)
-        self.restore_volume(backup_file, target_volume)
-        try:
-            backup_file.unlink()
-        except OSError as e:
+        if source_volume == target_volume:
+            raise DockerError(
+                f"Source and target are both {source_volume}; "
+                "replacing a volume with itself could destroy its data"
+            )
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        # Under temp_dir so that Docker can mount it. If the restore fails, the
+        # source is untouched, so nothing is lost by deleting the copy.
+        with tempfile.TemporaryDirectory(
+            dir=temp_dir, ignore_cleanup_errors=True
+        ) as scratch:
+            backup_file = self._backup(source_volume, Path(scratch), compress=True)
+            self.restore_volume(backup_file, target_volume)
+        if Path(scratch).exists():
             self.console.print(
-                f"[yellow]Could not remove temporary backup: {escape(str(e))}[/]"
+                f"[yellow]Could not remove temporary backup:[/] {escape(scratch)}"
             )
 
     def import_directory(
