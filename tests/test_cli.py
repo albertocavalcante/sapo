@@ -81,3 +81,14 @@ def test_bad_version_is_a_clean_error(command: list[str]) -> None:
     assert result.exit_code == 2
     assert "Version must be in format X.Y.Z" in result.output
     assert "Traceback" not in result.output
+
+
+def test_local_install_reports_disk_errors() -> None:
+    """A full disk gives one message instead of a stack trace."""
+    with patch(
+        "sapo.cli.cli.install_artifactory", side_effect=OSError("No space left")
+    ):
+        result = CliRunner().invoke(app, ["install", "--yes"])
+
+    assert result.exit_code == 1
+    assert "Installation failed: No space left" in result.output

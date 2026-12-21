@@ -178,14 +178,15 @@ def install(
     """
     if mode == InstallMode.LOCAL:
         _check_version(version)
-        install_artifactory(
-            version=version,
-            platform=platform,
-            destination=destination,
-            keep_archive=keep_archive,
-            non_interactive=yes,
-            verbose=verbose,
-        )
+        with _exit_on_error("Installation failed", debug=debug):
+            install_artifactory(
+                version=version,
+                platform=platform,
+                destination=destination,
+                keep_archive=keep_archive,
+                non_interactive=yes,
+                verbose=verbose,
+            )
         return
 
     volume_sizes = _drop_none(
