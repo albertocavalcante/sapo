@@ -1,6 +1,7 @@
 """Tests for the Docker installation, from the command line to Docker."""
 
 import os
+import shlex
 import shutil
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
@@ -525,7 +526,8 @@ def test_unwritable_files_of_an_installation(
 
     assert code == 1
     assert not [script for script in scripts if "chown" in script]
-    assert f"sudo chown -R 1030:1030 {(tmp_path / 'data').resolve()}" in output
+    data = shlex.quote(str((tmp_path / "data").resolve()))
+    assert f"sudo chown -R 1030:1030 {data}" in output
     assert COMPOSE_UP not in docker.calls
 
 

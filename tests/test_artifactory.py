@@ -266,6 +266,7 @@ def test_install_without_keep_leaves_earlier_kept_archive(tmp_path: Path) -> Non
     assert (dest / "artifactory-oss-7.98.17" / "README").exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file modes")
 @pytest.mark.usefixtures("server")
 def test_kept_archive_has_normal_permissions(tmp_path: Path) -> None:
     dest = tmp_path / "dest"
