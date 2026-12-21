@@ -1,15 +1,17 @@
 """Validator for Artifactory OSS configuration."""
 
-from typing import Any
+from typing import Any, ClassVar, override
 
 from .base import BaseValidator, ValidationResult
+
+JOIN_KEY_PARTS = 3  # prefix.algorithm.value
 
 
 class ArtifactoryOSSValidator(BaseValidator):
     """Validates system.yaml for OSS compatibility."""
 
     # Keys that are not supported in OSS version
-    INVALID_OSS_KEYS = {
+    INVALID_OSS_KEYS: ClassVar[set[str]] = {
         "artifactory.primary",
         "artifactory.pool",
         "artifactory.javaOpts",
@@ -21,7 +23,7 @@ class ArtifactoryOSSValidator(BaseValidator):
     }
 
     # Required keys with their expected types
-    REQUIRED_KEYS: dict[str, type[Any] | tuple[type[Any], ...]] = {
+    REQUIRED_KEYS: ClassVar[dict[str, type[Any] | tuple[type[Any], ...]]] = {
         "configVersion": (int, float),
         "shared.security.joinKey": str,
         "shared.node.id": str,
@@ -29,7 +31,7 @@ class ArtifactoryOSSValidator(BaseValidator):
     }
 
     # Optional but recommended keys
-    RECOMMENDED_KEYS: dict[str, type[Any] | tuple[type[Any], ...]] = {
+    RECOMMENDED_KEYS: ClassVar[dict[str, type[Any] | tuple[type[Any], ...]]] = {
         "shared.node.ip": str,
         "shared.node.haEnabled": bool,
         "shared.database.driver": str,
@@ -38,6 +40,7 @@ class ArtifactoryOSSValidator(BaseValidator):
         "shared.database.password": str,
     }
 
+    @override
     def validate(self, config: dict[str, Any]) -> ValidationResult:
         """Validate configuration for OSS edition.
 
@@ -107,7 +110,7 @@ class ArtifactoryOSSValidator(BaseValidator):
         self, config: dict[str, Any], result: ValidationResult
     ) -> None:
         """Check for recommended keys and add warnings if missing."""
-        for key_path, expected_type in self.RECOMMENDED_KEYS.items():
+        for key_path in self.RECOMMENDED_KEYS:
             if not self._key_exists(config, key_path):
                 result.add_warning(
                     f"Recommended key '{key_path}' is missing. "
@@ -154,11 +157,11 @@ class ArtifactoryOSSValidator(BaseValidator):
                 if not self._key_exists(config, key):
                     result.add_error(f"PostgreSQL requires '{key}' to be configured")
 
-    def _is_valid_join_key(self, join_key: str | int | float | bool | None) -> bool:
+    def _is_valid_join_key(self, join_key: object) -> bool:
         """Check if join key has valid format."""
         if not isinstance(join_key, str):
             return False
 
         # Join key should have format: prefix.algorithm.encryptedValue
         parts = join_key.split(".")
-        return len(parts) >= 3 and all(part for part in parts)
+        return len(parts) >= JOIN_KEY_PARTS and all(part for part in parts)

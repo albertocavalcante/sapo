@@ -3,7 +3,7 @@
 import signal
 import sys
 from pathlib import Path
-from typing import Any
+from types import FrameType
 
 from rich.console import Console
 
@@ -30,17 +30,17 @@ def cleanup() -> None:
             temp_file.unlink(missing_ok=True)
         except Exception as e:
             console.print(
-                f"[yellow]Warning: Could not delete temporary file {temp_file}: {str(e)}[/]"
+                f"[yellow]Warning: Could not delete temporary file {temp_file}: {e!s}[/]"
             )
 
 
-def signal_handler(signum: int, frame: Any) -> None:
+def signal_handler(_signum: int, _frame: FrameType | None) -> None:
     """
     Handle interrupt signals.
 
     Args:
-        signum: Signal number
-        frame: Current stack frame
+        _signum: Signal number
+        _frame: Current stack frame
     """
     console.print("\n[yellow]Operation interrupted by user. Cleaning up...[/]")
     cleanup()

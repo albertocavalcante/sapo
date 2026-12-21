@@ -22,7 +22,7 @@ def format_size(size_bytes: int) -> str:
 
     if size_bytes >= 1024 * 1024 * 1024:  # >= 1GB
         return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
-    elif size_bytes >= 1024 * 1024:  # >= 1MB
+    if size_bytes >= 1024 * 1024:  # >= 1MB
         return f"{size_bytes / (1024 * 1024):.2f} MB"
-    else:  # < 1MB
-        return f"{size_bytes / 1024:.2f} KB"
+    # < 1MB
+    return f"{size_bytes / 1024:.2f} KB"

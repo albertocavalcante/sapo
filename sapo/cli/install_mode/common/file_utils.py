@@ -14,7 +14,9 @@ console = Console()
 class FileOperationResult:
     """Result of a file operation with status and details."""
 
-    def __init__(self, status: OperationStatus, path: Path, message: str | None = None):
+    def __init__(
+        self, status: OperationStatus, path: Path, message: str | None = None
+    ) -> None:
         self.status = status
         self.path = path
         self.message = message
@@ -70,7 +72,7 @@ def safe_write_file(
                     return FileOperationResult(
                         OperationStatus.ERROR,
                         path,
-                        f"Failed to remove directory: {str(e)}",
+                        f"Failed to remove directory: {e!s}",
                     )
             else:
                 console.print("[yellow]Skipping file creation.[/]")
@@ -105,5 +107,5 @@ def safe_write_file(
     except Exception as e:
         console.print(f"[bold red]Error:[/] Failed to write to {path}: {e}")
         return FileOperationResult(
-            OperationStatus.ERROR, path, f"Failed to write file: {str(e)}"
+            OperationStatus.ERROR, path, f"Failed to write file: {e!s}"
         )

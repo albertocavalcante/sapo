@@ -12,7 +12,7 @@ from sapo.cli.cli import app
 runner = CliRunner()
 
 
-def test_install_docker_command_basic():
+def test_install_docker_command_basic() -> None:
     """Test basic Docker installation command."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -33,7 +33,7 @@ def test_install_docker_command_basic():
         assert args["start"] is True  # Updated to match new Docker default
 
 
-def test_install_docker_command_with_start():
+def test_install_docker_command_with_start() -> None:
     """Test Docker installation with explicit start flag."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -51,7 +51,7 @@ def test_install_docker_command_with_start():
         assert args["start"] is True
 
 
-def test_install_docker_command_with_volumes():
+def test_install_docker_command_with_volumes() -> None:
     """Test Docker installation with named volumes."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -84,14 +84,14 @@ def test_install_docker_command_with_volumes():
 
 
 @pytest.mark.parametrize(
-    "flag,expected_path",
+    ("flag", "expected_path"),
     [
         ("--destination", Path("/tmp/artifactory")),
         ("--dest", Path("/tmp/artifactory")),
         ("-d", Path("/tmp/artifactory")),
     ],
 )
-def test_install_docker_destination_aliases(flag, expected_path):
+def test_install_docker_destination_aliases(flag: str, expected_path: Path) -> None:
     """Test Docker installation with different destination flag aliases."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -118,7 +118,7 @@ def test_install_docker_destination_aliases(flag, expected_path):
         assert args["destination"] == expected_path
 
 
-def test_install_docker_command_with_host_paths():
+def test_install_docker_command_with_host_paths() -> None:
     """Test Docker installation with host paths for volume mounting."""
     data_path = Path("/tmp/artifactory/data")
     logs_path = Path("/tmp/artifactory/logs")
@@ -157,7 +157,7 @@ def test_install_docker_command_with_host_paths():
         assert args["host_paths"]["postgresql"] == db_path
 
 
-def test_install_docker_command_non_interactive():
+def test_install_docker_command_non_interactive() -> None:
     """Test Docker installation in non-interactive mode."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -187,7 +187,7 @@ def test_install_docker_command_non_interactive():
         assert args["port"] == 8090
 
 
-def test_install_docker_command_debug_mode():
+def test_install_docker_command_debug_mode() -> None:
     """Test Docker installation with debug mode enabled."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -216,7 +216,7 @@ def test_install_docker_command_debug_mode():
         assert args["port"] == 8091
 
 
-def test_install_docker_command_with_volume_driver():
+def test_install_docker_command_with_volume_driver() -> None:
     """Test Docker installation with custom volume driver."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -248,7 +248,7 @@ def test_install_docker_command_with_volume_driver():
         assert args["volume_sizes"]["data"] == "100G"
 
 
-def test_install_docker_command_with_backup_volume():
+def test_install_docker_command_with_backup_volume() -> None:
     """Test Docker installation with backup volume explicitly requested."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -277,7 +277,7 @@ def test_install_docker_command_with_backup_volume():
         assert args["volume_sizes"]["backup"] == "50G"
 
 
-def test_install_docker_command_without_backup_volume():
+def test_install_docker_command_without_backup_volume() -> None:
     """Test Docker installation without backup volume (default behavior)."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -309,14 +309,16 @@ def test_install_docker_command_without_backup_volume():
 
 
 @pytest.mark.parametrize(
-    "data_size,logs_size,db_size",
+    ("data_size", "logs_size", "db_size"),
     [
         ("10G", "3G", "5G"),
         ("200G", "20G", "15G"),
         ("1T", "50G", "30G"),
     ],
 )
-def test_install_docker_command_volume_sizes(data_size, logs_size, db_size):
+def test_install_docker_command_volume_sizes(
+    data_size: str, logs_size: str, db_size: str
+) -> None:
     """Test Docker installation with various volume size combinations."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True
@@ -351,7 +353,7 @@ def test_install_docker_command_volume_sizes(data_size, logs_size, db_size):
         assert args["volume_sizes"]["postgresql"] == db_size
 
 
-def test_install_docker_command_failure():
+def test_install_docker_command_failure() -> None:
     """Test Docker installation failure handling."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=False
@@ -366,7 +368,7 @@ def test_install_docker_command_failure():
         mock_install.assert_called_once()
 
 
-def test_install_docker_command_exception():
+def test_install_docker_command_exception() -> None:
     """Test Docker installation exception handling."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", side_effect=Exception("Mock error")
@@ -382,7 +384,7 @@ def test_install_docker_command_exception():
         assert "Mock error" in result.stdout or "Mock error" in str(result.exception)
 
 
-def test_install_docker_command_complex_scenario():
+def test_install_docker_command_complex_scenario() -> None:
     """Test Docker installation with complex configuration."""
     with mock.patch(
         "sapo.cli.cli.install_docker_sync", return_value=True

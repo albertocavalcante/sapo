@@ -4,13 +4,16 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from sapo.cli.install_mode.docker.config import DatabaseType, DockerConfig
 
 
 class TestDockerConfig:
     """Tests for DockerConfig class."""
 
-    def test_init_with_defaults(self):
+    def test_init_with_defaults(self) -> None:
         """Test initialization with default values."""
         config = DockerConfig(version="7.111.4")
 
@@ -30,7 +33,7 @@ class TestDockerConfig:
         # Default output_dir should be under data_dir
         assert config.output_dir == config.data_dir / "docker"
 
-    def test_init_with_custom_values(self):
+    def test_init_with_custom_values(self) -> None:
         """Test initialization with custom values."""
         with tempfile.TemporaryDirectory() as tmpdir:
             data_dir = Path(tmpdir) / "artifactory-data"
@@ -58,7 +61,7 @@ class TestDockerConfig:
             assert config.use_postgres is False
             assert config.use_derby is True
 
-    def test_password_generation(self):
+    def test_password_generation(self) -> None:
         """Test password generation and retrieval."""
         config = DockerConfig(version="7.111.4")
 
@@ -81,7 +84,7 @@ class TestDockerConfig:
         assert postgres_pwd != admin_pwd
         assert len(admin_pwd) == 20
 
-    def test_joinkey_generation(self):
+    def test_joinkey_generation(self) -> None:
         """Test join key generation with proper hex encoding."""
         config = DockerConfig(version="7.111.4")
 
@@ -103,7 +106,7 @@ class TestDockerConfig:
         config.joinkey = "deadbeef" * 4
         assert config.generate_joinkey() == "deadbeef" * 4
 
-    def test_output_dir_validator(self):
+    def test_output_dir_validator(self) -> None:
         """Test the output_dir validator."""
         config = DockerConfig(version="7.111.4", data_dir=Path("/tmp/artifactory"))
 
@@ -122,27 +125,27 @@ class TestDockerConfig:
 class TestDockerConfigValidation:
     """Test configuration validation - critical for robustness."""
 
-    def test_config_with_invalid_port(self):
+    def test_config_with_invalid_port(self) -> None:
         """Test that invalid ports are handled gracefully."""
         # Note: Pydantic doesn't validate port ranges by default
         # but we can test that negative ports work (this is actually valid behavior)
         config = DockerConfig(version="7.111.4", port=8082)
         assert config.port == 8082
 
-    def test_config_with_empty_version(self):
+    def test_config_with_empty_version(self) -> None:
         """Test that empty version is handled."""
         # Empty string is valid for version field in current implementation
         config = DockerConfig(version="")
         assert config.version == ""
 
-    def test_config_with_invalid_data_dir(self):
+    def test_config_with_invalid_data_dir(self) -> None:
         """Test handling of data directories."""
         # Test with explicit path
         config = DockerConfig(version="7.111.4", data_dir=Path("/tmp/test"))
         assert config.data_dir == Path("/tmp/test")
         assert "docker" in str(config.output_dir)
 
-    def test_config_database_types(self):
+    def test_config_database_types(self) -> None:
         """Test database type configuration."""
         # PostgreSQL (default)
         config_pg = DockerConfig(
@@ -158,7 +161,7 @@ class TestDockerConfigValidation:
         assert config_derby.use_derby
         assert not config_derby.use_postgres
 
-    def test_config_password_generation(self):
+    def test_config_password_generation(self) -> None:
         """Test that passwords are generated and are secure."""
         config1 = DockerConfig(version="7.111.4")
         config2 = DockerConfig(version="7.111.4")
@@ -176,7 +179,7 @@ class TestDockerConfigValidation:
         password1_again = config1.get_password("postgres")
         assert password1 == password1_again
 
-    def test_config_joinkey_handling(self):
+    def test_config_joinkey_handling(self) -> None:
         """Test join key generation and custom keys."""
         # Auto-generated
         config1 = DockerConfig(version="7.111.4")
@@ -192,7 +195,7 @@ class TestDockerConfigValidation:
         config3 = DockerConfig(version="7.111.4", joinkey=custom_key)
         assert config3.joinkey == custom_key
 
-    def test_config_output_paths(self):
+    def test_config_output_paths(self) -> None:
         """Test that output paths are correctly configured."""
         data_dir = Path("/tmp/test-artifactory")
         config = DockerConfig(version="7.111.4", data_dir=data_dir)
@@ -204,7 +207,7 @@ class TestDockerConfigValidation:
 class TestDockerConfigSecurity:
     """Test security-critical aspects of DockerConfig."""
 
-    def test_password_generation_security(self):
+    def test_password_generation_security(self) -> None:
         """Test that generated passwords meet security requirements."""
         config = DockerConfig(version="7.111.4")
 
@@ -231,7 +234,7 @@ class TestDockerConfigSecurity:
             for char in dangerous_chars:
                 assert char not in password, f"Password contains dangerous char: {char}"
 
-    def test_password_uniqueness_across_keys(self):
+    def test_password_uniqueness_across_keys(self) -> None:
         """Test that different keys generate different passwords."""
         config = DockerConfig(version="7.111.4")
 
@@ -246,7 +249,7 @@ class TestDockerConfigSecurity:
             "Passwords are not unique across keys"
         )
 
-    def test_password_caching_consistency(self):
+    def test_password_caching_consistency(self) -> None:
         """Test that password generation is consistent (cached) for same key."""
         config = DockerConfig(version="7.111.4")
 
@@ -257,7 +260,7 @@ class TestDockerConfigSecurity:
 
         assert password1 == password2 == password3, "Password caching is inconsistent"
 
-    def test_joinkey_security_format(self):
+    def test_joinkey_security_format(self) -> None:
         """Test that join keys meet Artifactory security requirements."""
         config = DockerConfig(version="7.111.4")
 
@@ -275,7 +278,7 @@ class TestDockerConfigSecurity:
                 f"Join key wrong length: {len(joinkey)} (expected 32)"
             )
 
-    def test_joinkey_uniqueness_and_caching(self):
+    def test_joinkey_uniqueness_and_caching(self) -> None:
         """Test join key generation consistency and uniqueness."""
         # Different configs should generate different join keys
         config1 = DockerConfig(version="7.111.4")
@@ -290,7 +293,7 @@ class TestDockerConfigSecurity:
         key1_again = config1.generate_joinkey()
         assert key1 == key1_again, "Join key not cached properly"
 
-    def test_custom_joinkey_preservation(self):
+    def test_custom_joinkey_preservation(self) -> None:
         """Test that custom join keys are preserved and validated."""
         custom_key = "a1b2c3d4e5f6789012345678901234567"  # 33 chars (invalid length)
         config = DockerConfig(version="7.111.4", joinkey=custom_key)
@@ -303,7 +306,7 @@ class TestDockerConfigSecurity:
 class TestDockerConfigDatabaseLogic:
     """Test database configuration logic."""
 
-    def test_database_type_properties(self):
+    def test_database_type_properties(self) -> None:
         """Test database type switching logic."""
         # Test PostgreSQL (default)
         postgres_config = DockerConfig(version="7.111.4")
@@ -317,7 +320,7 @@ class TestDockerConfigDatabaseLogic:
         assert derby_config.use_derby is True
         assert derby_config.database_type == DatabaseType.DERBY
 
-    def test_database_configuration_consistency(self):
+    def test_database_configuration_consistency(self) -> None:
         """Test that database settings are internally consistent."""
         config = DockerConfig(
             version="7.111.4",
@@ -340,7 +343,7 @@ class TestDockerConfigDatabaseLogic:
 class TestDockerConfigPathHandling:
     """Test path resolution and directory creation logic."""
 
-    def test_output_dir_default_resolution(self):
+    def test_output_dir_default_resolution(self) -> None:
         """Test automatic output directory resolution."""
         custom_data_dir = Path("/custom/artifactory/data")
         config = DockerConfig(version="7.111.4", data_dir=custom_data_dir)
@@ -349,7 +352,7 @@ class TestDockerConfigPathHandling:
         expected_output = custom_data_dir / "docker"
         assert config.output_dir == expected_output
 
-    def test_explicit_output_dir_preservation(self):
+    def test_explicit_output_dir_preservation(self) -> None:
         """Test that explicit output directories are preserved."""
         data_dir = Path("/data")
         output_dir = Path("/different/output")
@@ -366,15 +369,12 @@ class TestDockerConfigPathHandling:
 class TestDockerConfigValidationRobustness:
     """Test configuration validation and error handling for reliability."""
 
-    def test_version_requirement(self):
+    def test_version_requirement(self) -> None:
         """Test that version is required."""
-        try:
-            DockerConfig()  # Missing required version
-            assert False, "Should have raised validation error for missing version"
-        except Exception:
-            pass  # Expected validation error
+        with pytest.raises(ValidationError):
+            DockerConfig()  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
 
-    def test_port_validation(self):
+    def test_port_validation(self) -> None:
         """Test port number handling."""
         # Valid port numbers
         config = DockerConfig(version="7.111.4", port=8080)
@@ -383,7 +383,7 @@ class TestDockerConfigValidationRobustness:
         config = DockerConfig(version="7.111.4", port=9000)
         assert config.port == 9000
 
-    def test_database_enum_validation(self):
+    def test_database_enum_validation(self) -> None:
         """Test that only valid database types are accepted."""
         # Valid database types
         postgres_config = DockerConfig(

@@ -1,5 +1,6 @@
 """Tests for the CLI commands."""
 
+from unittest import mock
 from unittest.mock import patch
 
 from typer.testing import CliRunner
@@ -11,7 +12,7 @@ runner = CliRunner()
 
 
 @patch("sapo.cli.cli.install_artifactory")
-def test_install_command(mock_install):
+def test_install_command(mock_install: mock.MagicMock) -> None:
     """Test the install command."""
     result = runner.invoke(app, ["install", "--version", "7.99.0"])
     assert result.exit_code == 0
@@ -21,7 +22,7 @@ def test_install_command(mock_install):
 
 
 @patch("sapo.cli.cli.list_versions")
-def test_releases_command(mock_list_versions):
+def test_releases_command(mock_list_versions: mock.MagicMock) -> None:
     """Test the releases command."""
     result = runner.invoke(app, ["releases", "--limit", "5"])
     assert result.exit_code == 0
@@ -29,7 +30,7 @@ def test_releases_command(mock_list_versions):
 
 
 @patch("sapo.cli.cli.show_info")
-def test_info_command(mock_show_info):
+def test_info_command(mock_show_info: mock.MagicMock) -> None:
     """Test the info command."""
     result = runner.invoke(app, ["info"])
     assert result.exit_code == 0
@@ -43,11 +44,13 @@ def test_info_command(mock_show_info):
 
 @patch("sapo.cli.cli.asyncio.run")
 @patch("sapo.cli.cli.display_release_notes")
-def test_release_notes_command(mock_display_notes, mock_asyncio_run):
+def test_release_notes_command(
+    mock_display_notes: mock.MagicMock, mock_asyncio_run: mock.MagicMock
+) -> None:
     """Test the release notes command."""
 
     # Create a coroutine to return
-    async def mock_coro():
+    async def mock_coro() -> None:
         return None
 
     # Set up the mock to return a real coroutine function

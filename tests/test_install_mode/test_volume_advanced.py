@@ -149,36 +149,34 @@ class TestVolumeManagerCreation:
             assert "size=10g" in opt_args
             assert "type=ext4" in opt_args
 
-    def test_create_volume_with_host_path(self) -> None:
+    def test_create_volume_with_host_path(self, tmp_path: Path) -> None:
         """Test volume creation with host path binding."""
         manager = VolumeManager()
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            host_path = Path(tmpdir) / "artifactory_data"
+        host_path = tmp_path / "artifactory_data"
 
-            with (
-                patch.object(manager, "is_docker_available", return_value=True),
-                patch.object(manager, "_run_command") as mock_run,
-                patch("os.makedirs") as mock_makedirs,
-            ):
-                manager.create_volume(
-                    VolumeType.DATA, name_suffix="bind", host_path=host_path
-                )
+        with (
+            patch.object(manager, "is_docker_available", return_value=True),
+            patch.object(manager, "_run_command") as mock_run,
+        ):
+            manager.create_volume(
+                VolumeType.DATA, name_suffix="bind", host_path=host_path
+            )
 
-                # Should create host directory
-                mock_makedirs.assert_called_once_with(host_path, exist_ok=True)
+            # Should create host directory
+            assert host_path.is_dir()
 
-                cmd = mock_run.call_args[0][0]
+            cmd = mock_run.call_args[0][0]
 
-                # Should use local driver for host binding
-                assert "--driver" in cmd
-                assert "local" in cmd
+            # Should use local driver for host binding
+            assert "--driver" in cmd
+            assert "local" in cmd
 
-                # Should have bind mount options
-                opt_args = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--opt"]
-                assert any("type=none" in opt for opt in opt_args)
-                assert any("o=bind" in opt for opt in opt_args)
-                assert any(f"device={host_path.absolute()}" in opt for opt in opt_args)
+            # Should have bind mount options
+            opt_args = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--opt"]
+            assert any("type=none" in opt for opt in opt_args)
+            assert any("o=bind" in opt for opt in opt_args)
+            assert any(f"device={host_path.absolute()}" in opt for opt in opt_args)
 
     def test_create_volume_with_custom_labels(self) -> None:
         """Test volume creation with custom labels."""
@@ -223,9 +221,11 @@ class TestVolumeManagerCreation:
         """Test that volume creation raises error when Docker is unavailable."""
         manager = VolumeManager()
 
-        with patch.object(manager, "is_docker_available", return_value=False):
-            with pytest.raises(RuntimeError, match="Docker is not available"):
-                manager.create_volume(VolumeType.DATA)
+        with (
+            patch.object(manager, "is_docker_available", return_value=False),
+            pytest.raises(RuntimeError, match="Docker is not available"),
+        ):
+            manager.create_volume(VolumeType.DATA)
 
     def test_create_volume_command_failure_raises_error(self) -> None:
         """Test that volume creation raises error when Docker command fails."""
@@ -302,6 +302,33 @@ class TestVolumeManagerListing:
             volumes = manager.list_volumes()
             # Should skip malformed lines
             assert volumes == []
+
+    def test_unexpected_lines_do_not_hide_the_rest(self) -> None:
+        """One odd line is skipped, the others are still returned."""
+        manager = VolumeManager(Console(quiet=True))
+        stdout = "warning\nvol,local,/data,with,commas\n"
+        with (
+            patch.object(manager, "is_docker_available", return_value=True),
+            patch.object(manager, "_run_command", return_value=Mock(stdout=stdout)),
+        ):
+            volumes = manager.list_volumes()
+
+        assert volumes == [
+            {"name": "vol", "driver": "local", "mountpoint": "/data,with,commas"}
+        ]
+
+    def test_usage_analysis_skips_unexpected_lines(self) -> None:
+        """Usage keeps paths with spaces and skips lines without a path."""
+        manager = VolumeManager(Console(quiet=True))
+        stdout = "warning\n4.0K\t/volume/my dir\n"
+        with (
+            patch.object(manager, "is_docker_available", return_value=True),
+            patch.object(manager, "_run_command", return_value=Mock(stdout=stdout)),
+            patch.object(manager, "get_volume_size", return_value=None),
+        ):
+            analysis = manager.analyze_data_usage("vol")
+
+        assert analysis["usage_data"] == [{"path": "my dir", "size": "4.0K"}]
 
     def test_list_volumes_command_error(self) -> None:
         """Test volume listing when command fails."""
@@ -548,7 +575,7 @@ class TestVolumeManagerBackupRestore:
                 patch.object(manager, "is_docker_available", return_value=True),
                 patch.object(manager, "_run_command") as mock_run,
             ):
-                status, volume_name = manager.restore_volume(
+                status, _volume_name = manager.restore_volume(
                     backup_file, volume_name="target_volume"
                 )
 
@@ -704,10 +731,12 @@ class TestVolumeManagerUtilities:
         """Test _run_command error handling and reporting."""
         manager = VolumeManager()
 
-        with patch("shutil.which", return_value="/usr/bin/docker"):
-            with patch("subprocess.run") as mock_run:
-                error = subprocess.CalledProcessError(1, ["docker", "fail"])
-                mock_run.side_effect = error
+        with (
+            patch("shutil.which", return_value="/usr/bin/docker"),
+            patch("subprocess.run") as mock_run,
+        ):
+            error = subprocess.CalledProcessError(1, ["docker", "fail"])
+            mock_run.side_effect = error
 
-                with pytest.raises(subprocess.CalledProcessError):
-                    manager._run_command(["docker", "fail"])
+            with pytest.raises(subprocess.CalledProcessError):
+                manager._run_command(["docker", "fail"])

@@ -85,41 +85,41 @@ When Router fails, port 8082 shows "connection reset" because nothing is listeni
 ```python
 class ArtifactoryOSSValidator:
     """Validates system.yaml for OSS compatibility"""
-    
+
     INVALID_OSS_KEYS = [
-        'artifactory.primary',
-        'artifactory.pool',
-        'artifactory.javaOpts',
-        'artifactory.network',
-        'artifactory.cache',
-        'artifactory.security',
-        'artifactory.access',
-        'shared.database.properties'
+        "artifactory.primary",
+        "artifactory.pool",
+        "artifactory.javaOpts",
+        "artifactory.network",
+        "artifactory.cache",
+        "artifactory.security",
+        "artifactory.access",
+        "shared.database.properties",
     ]
-    
+
     REQUIRED_KEYS = [
-        'configVersion',
-        'shared.security.joinKey',
-        'shared.node.id',
-        'shared.database.type'
+        "configVersion",
+        "shared.security.joinKey",
+        "shared.node.id",
+        "shared.database.type",
     ]
-    
+
     def validate(self, config: dict, is_oss: bool = True) -> ValidationResult:
         """Validate configuration based on edition"""
         errors = []
         warnings = []
-        
+
         if is_oss:
             # Check for invalid keys
             for key in self.INVALID_OSS_KEYS:
                 if self._key_exists(config, key):
                     errors.append(f"Key '{key}' is not supported in OSS version")
-            
+
         # Check required keys
         for key in self.REQUIRED_KEYS:
             if not self._key_exists(config, key):
                 errors.append(f"Required key '{key}' is missing")
-                
+
         return ValidationResult(errors=errors, warnings=warnings)
 ```
 
@@ -128,10 +128,10 @@ class ArtifactoryOSSValidator:
 ```python
 class DockerStartupOrchestrator:
     """Ensures proper service startup order"""
-    
+
     def generate_custom_entrypoint(self) -> str:
         """Generate entrypoint script that enforces startup order"""
-        return '''#!/bin/bash
+        return """#!/bin/bash
 # Custom startup orchestration for Artifactory OSS
 
 echo "Starting services in correct order..."
@@ -152,7 +152,7 @@ done
 
 # 3. Continue with standard entrypoint
 exec /entrypoint-artifactory.sh
-'''
+"""
 ```
 
 ### 3. Add Healthcheck Improvements

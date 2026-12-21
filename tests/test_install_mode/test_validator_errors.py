@@ -1,5 +1,8 @@
 """Tests for validator custom exception classes."""
 
+import re
+from typing import Never
+
 import pytest
 
 from sapo.cli.install_mode.validator.errors import ConfigurationError, ValidationError
@@ -8,7 +11,7 @@ from sapo.cli.install_mode.validator.errors import ConfigurationError, Validatio
 class TestValidationError:
     """Test the ValidationError exception class."""
 
-    def test_initialization_basic(self):
+    def test_initialization_basic(self) -> None:
         """Test basic initialization with message only."""
         message = "Validation failed"
         error = ValidationError(message)
@@ -16,7 +19,7 @@ class TestValidationError:
         assert str(error) == message
         assert error.errors == []
 
-    def test_initialization_with_errors_list(self):
+    def test_initialization_with_errors_list(self) -> None:
         """Test initialization with message and errors list."""
         message = "Multiple validation errors occurred"
         errors = ["Error 1", "Error 2", "Error 3"]
@@ -27,7 +30,7 @@ class TestValidationError:
         assert error.errors == errors
         assert len(error.errors) == 3
 
-    def test_initialization_with_none_errors(self):
+    def test_initialization_with_none_errors(self) -> None:
         """Test initialization with None errors (should default to empty list)."""
         message = "Validation failed"
         error = ValidationError(message, None)
@@ -35,7 +38,7 @@ class TestValidationError:
         assert str(error) == message
         assert error.errors == []
 
-    def test_initialization_with_empty_errors(self):
+    def test_initialization_with_empty_errors(self) -> None:
         """Test initialization with empty errors list."""
         message = "Validation failed"
         error = ValidationError(message, [])
@@ -43,14 +46,14 @@ class TestValidationError:
         assert str(error) == message
         assert error.errors == []
 
-    def test_inheritance_from_exception(self):
+    def test_inheritance_from_exception(self) -> None:
         """Test that ValidationError properly inherits from Exception."""
         error = ValidationError("Test message")
 
         assert isinstance(error, Exception)
         assert isinstance(error, ValidationError)
 
-    def test_raising_and_catching(self):
+    def test_raising_and_catching(self) -> None:
         """Test raising and catching ValidationError."""
         message = "Custom validation error"
         errors = ["Field A is required", "Field B is invalid"]
@@ -62,7 +65,7 @@ class TestValidationError:
         assert str(caught_error) == message
         assert caught_error.errors == errors
 
-    def test_errors_attribute_modification(self):
+    def test_errors_attribute_modification(self) -> None:
         """Test that the errors attribute can be modified after initialization."""
         error = ValidationError("Test")
 
@@ -74,7 +77,7 @@ class TestValidationError:
         assert "New error 1" in error.errors
         assert "New error 2" in error.errors
 
-    def test_with_different_error_types(self):
+    def test_with_different_error_types(self) -> None:
         """Test ValidationError with different types of errors."""
         # Mix of strings and other types
         mixed_errors = [
@@ -92,21 +95,21 @@ class TestValidationError:
         assert error.errors[2] == 123
         assert error.errors[3] is None
 
-    def test_empty_message(self):
+    def test_empty_message(self) -> None:
         """Test ValidationError with empty message."""
         error = ValidationError("")
 
         assert str(error) == ""
         assert error.errors == []
 
-    def test_message_with_special_characters(self):
+    def test_message_with_special_characters(self) -> None:
         """Test ValidationError with message containing special characters."""
         message = "Validation failed: 'key.nested' must be of type str, got int"
         error = ValidationError(message)
 
         assert str(error) == message
 
-    def test_repr_string(self):
+    def test_repr_string(self) -> None:
         """Test string representation of ValidationError."""
         message = "Test error message"
         errors = ["Error 1", "Error 2"]
@@ -121,27 +124,27 @@ class TestValidationError:
 class TestConfigurationError:
     """Test the ConfigurationError exception class."""
 
-    def test_initialization_basic(self):
+    def test_initialization_basic(self) -> None:
         """Test basic initialization with message only."""
         message = "Configuration is invalid"
         error = ConfigurationError(message)
 
         assert str(error) == message
 
-    def test_initialization_no_message(self):
+    def test_initialization_no_message(self) -> None:
         """Test initialization without message."""
         error = ConfigurationError()
 
         assert str(error) == ""
 
-    def test_inheritance_from_exception(self):
+    def test_inheritance_from_exception(self) -> None:
         """Test that ConfigurationError properly inherits from Exception."""
         error = ConfigurationError("Test message")
 
         assert isinstance(error, Exception)
         assert isinstance(error, ConfigurationError)
 
-    def test_raising_and_catching(self):
+    def test_raising_and_catching(self) -> None:
         """Test raising and catching ConfigurationError."""
         message = "Invalid configuration structure"
 
@@ -151,7 +154,7 @@ class TestConfigurationError:
         caught_error = exc_info.value
         assert str(caught_error) == message
 
-    def test_different_message_types(self):
+    def test_different_message_types(self) -> None:
         """Test ConfigurationError with different message types."""
         # Test with string
         error1 = ConfigurationError("String message")
@@ -165,13 +168,13 @@ class TestConfigurationError:
         error3 = ConfigurationError(12345)
         assert str(error3) == "12345"
 
-    def test_empty_string_message(self):
+    def test_empty_string_message(self) -> None:
         """Test ConfigurationError with empty string message."""
         error = ConfigurationError("")
 
         assert str(error) == ""
 
-    def test_multiline_message(self):
+    def test_multiline_message(self) -> None:
         """Test ConfigurationError with multiline message."""
         message = """Configuration error occurred:
         - Missing required field 'database.url'
@@ -183,14 +186,14 @@ class TestConfigurationError:
         assert "Missing required field" in str(error)
         assert "Invalid field" in str(error)
 
-    def test_message_with_special_characters(self):
+    def test_message_with_special_characters(self) -> None:
         """Test ConfigurationError with message containing special characters."""
         message = "Config error: field 'shared.security.joinKey' has invalid format"
         error = ConfigurationError(message)
 
         assert str(error) == message
 
-    def test_repr_string(self):
+    def test_repr_string(self) -> None:
         """Test string representation of ConfigurationError."""
         message = "Test configuration error"
         error = ConfigurationError(message)
@@ -204,26 +207,28 @@ class TestConfigurationError:
 class TestErrorsInteraction:
     """Test interaction between different error types."""
 
-    def test_different_error_types_can_coexist(self):
+    def test_different_error_types_can_coexist(self) -> None:
         """Test that different error types can be used together."""
         validation_errors = ["Field A invalid", "Field B missing"]
 
-        try:
-            # Raise ValidationError
+        # Raise ValidationError
+        with pytest.raises(ValidationError) as ve_info:
             raise ValidationError("Validation failed", validation_errors)
-        except ValidationError as ve:
-            # Caught ValidationError, now raise ConfigurationError
-            try:
-                raise ConfigurationError("Configuration structure is wrong")
-            except ConfigurationError as ce:
-                # Both exceptions should be different types
-                assert type(ve) is not type(ce)
-                assert isinstance(ve, ValidationError)
-                assert isinstance(ce, ConfigurationError)
-                assert ve.errors == validation_errors
-                assert str(ce) == "Configuration structure is wrong"
+        ve = ve_info.value
 
-    def test_both_inherit_from_exception(self):
+        # Caught ValidationError, now raise ConfigurationError
+        with pytest.raises(ConfigurationError) as ce_info:
+            raise ConfigurationError("Configuration structure is wrong")
+        ce = ce_info.value
+
+        # Both exceptions should be different types
+        assert type(ve) is not type(ce)
+        assert isinstance(ve, ValidationError)
+        assert isinstance(ce, ConfigurationError)
+        assert ve.errors == validation_errors
+        assert str(ce) == "Configuration structure is wrong"
+
+    def test_both_inherit_from_exception(self) -> None:
         """Test that both error types inherit from Exception."""
         validation_error = ValidationError("Validation failed")
         config_error = ConfigurationError("Config failed")
@@ -235,21 +240,20 @@ class TestErrorsInteraction:
         errors_caught = []
 
         for error in [validation_error, config_error]:
-            try:
+            with pytest.raises(Exception, match=re.escape(str(error))) as exc_info:
                 raise error
-            except Exception as e:
-                errors_caught.append(type(e).__name__)
+            errors_caught.append(type(exc_info.value).__name__)
 
         assert "ValidationError" in errors_caught
         assert "ConfigurationError" in errors_caught
 
-    def test_can_catch_specific_error_types(self):
+    def test_can_catch_specific_error_types(self) -> None:
         """Test that specific error types can be caught independently."""
 
-        def raise_validation_error():
+        def raise_validation_error() -> Never:
             raise ValidationError("Validation failed", ["Error 1"])
 
-        def raise_configuration_error():
+        def raise_configuration_error() -> Never:
             raise ConfigurationError("Config failed")
 
         # Catch ValidationError specifically

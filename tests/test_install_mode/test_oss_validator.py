@@ -6,7 +6,7 @@ from sapo.cli.install_mode.validator.oss_validator import ArtifactoryOSSValidato
 class TestArtifactoryOSSValidator:
     """Test the Artifactory OSS configuration validator."""
 
-    def test_initialization(self):
+    def test_initialization(self) -> None:
         """Test validator initialization."""
         validator = ArtifactoryOSSValidator()
 
@@ -23,7 +23,7 @@ class TestArtifactoryOSSValidator:
         assert "configVersion" in validator.REQUIRED_KEYS
         assert "shared.security.joinKey" in validator.REQUIRED_KEYS
 
-    def test_valid_minimal_config(self):
+    def test_valid_minimal_config(self) -> None:
         """Test validation with minimal valid OSS configuration."""
         validator = ArtifactoryOSSValidator()
 
@@ -43,7 +43,7 @@ class TestArtifactoryOSSValidator:
         # May have warnings for missing recommended keys
         assert all("Recommended" in warning for warning in result.warnings)
 
-    def test_valid_full_postgresql_config(self):
+    def test_valid_full_postgresql_config(self) -> None:
         """Test validation with full PostgreSQL configuration."""
         validator = ArtifactoryOSSValidator()
 
@@ -72,7 +72,7 @@ class TestArtifactoryOSSValidator:
         assert len(result.errors) == 0
         assert len(result.warnings) == 0
 
-    def test_invalid_oss_keys_error(self):
+    def test_invalid_oss_keys_error(self) -> None:
         """Test validation fails with invalid OSS keys."""
         validator = ArtifactoryOSSValidator()
 
@@ -104,7 +104,7 @@ class TestArtifactoryOSSValidator:
         assert "artifactory.javaOpts" in error_messages
         assert "OSS version" in error_messages
 
-    def test_missing_required_keys_error(self):
+    def test_missing_required_keys_error(self) -> None:
         """Test validation fails with missing required keys."""
         validator = ArtifactoryOSSValidator()
 
@@ -127,7 +127,7 @@ class TestArtifactoryOSSValidator:
         assert "shared.database.type" in error_messages
         assert "missing" in error_messages.lower()
 
-    def test_incorrect_required_key_types(self):
+    def test_incorrect_required_key_types(self) -> None:
         """Test validation fails with incorrect types for required keys."""
         validator = ArtifactoryOSSValidator()
 
@@ -159,7 +159,7 @@ class TestArtifactoryOSSValidator:
         assert "node.id" in error_messages
         assert "database.type" in error_messages
 
-    def test_missing_recommended_keys_warnings(self):
+    def test_missing_recommended_keys_warnings(self) -> None:
         """Test warnings for missing recommended keys."""
         validator = ArtifactoryOSSValidator()
 
@@ -190,7 +190,7 @@ class TestArtifactoryOSSValidator:
         assert "shared.node.ip" in warning_messages
         assert "shared.node.haEnabled" in warning_messages
 
-    def test_config_version_validation(self):
+    def test_config_version_validation(self) -> None:
         """Test configVersion specific validation."""
         validator = ArtifactoryOSSValidator()
 
@@ -213,7 +213,7 @@ class TestArtifactoryOSSValidator:
         assert "configVersion 2" in warning_messages
         assert "Version 1 is recommended" in warning_messages
 
-    def test_invalid_database_type_error(self):
+    def test_invalid_database_type_error(self) -> None:
         """Test validation fails with invalid database type."""
         validator = ArtifactoryOSSValidator()
 
@@ -240,7 +240,7 @@ class TestArtifactoryOSSValidator:
         assert "postgresql" in error_messages
         assert "derby" in error_messages
 
-    def test_invalid_join_key_format_error(self):
+    def test_invalid_join_key_format_error(self) -> None:
         """Test validation fails with invalid join key format."""
         validator = ArtifactoryOSSValidator()
 
@@ -271,7 +271,7 @@ class TestArtifactoryOSSValidator:
             assert "Invalid joinKey format" in error_messages
             assert "prefix.algorithm.encryptedValue" in error_messages
 
-    def test_valid_join_key_formats(self):
+    def test_valid_join_key_formats(self) -> None:
         """Test validation passes with valid join key formats."""
         validator = ArtifactoryOSSValidator()
 
@@ -300,7 +300,7 @@ class TestArtifactoryOSSValidator:
             ]
             assert len(join_key_errors) == 0, f"Should accept join key: {valid_key}"
 
-    def test_postgresql_specific_requirements(self):
+    def test_postgresql_specific_requirements(self) -> None:
         """Test PostgreSQL-specific validation requirements."""
         validator = ArtifactoryOSSValidator()
 
@@ -329,7 +329,7 @@ class TestArtifactoryOSSValidator:
         assert "shared.database.username" in error_messages
         assert "shared.database.password" in error_messages
 
-    def test_derby_does_not_require_additional_config(self):
+    def test_derby_does_not_require_additional_config(self) -> None:
         """Test Derby database type doesn't require additional config."""
         validator = ArtifactoryOSSValidator()
 
@@ -353,7 +353,7 @@ class TestArtifactoryOSSValidator:
         pg_errors = [error for error in result.errors if "PostgreSQL requires" in error]
         assert len(pg_errors) == 0
 
-    def test_nested_invalid_oss_keys(self):
+    def test_nested_invalid_oss_keys(self) -> None:
         """Test validation catches nested invalid OSS keys."""
         validator = ArtifactoryOSSValidator()
 
@@ -381,7 +381,7 @@ class TestArtifactoryOSSValidator:
         assert "shared.database.properties" in error_messages
         assert "OSS version" in error_messages
 
-    def test_empty_config_validation(self):
+    def test_empty_config_validation(self) -> None:
         """Test validation with completely empty configuration."""
         validator = ArtifactoryOSSValidator()
 
@@ -395,7 +395,7 @@ class TestArtifactoryOSSValidator:
         for required_key in validator.REQUIRED_KEYS:
             assert required_key in error_messages
 
-    def test_is_valid_join_key_edge_cases(self):
+    def test_is_valid_join_key_edge_cases(self) -> None:
         """Test join key validation with edge cases."""
         validator = ArtifactoryOSSValidator()
 
@@ -417,7 +417,7 @@ class TestArtifactoryOSSValidator:
         assert validator._is_valid_join_key("a.b.c") is True
         assert validator._is_valid_join_key("prefix.algo.value") is True
 
-    def test_find_keys_recursive_functionality(self):
+    def test_find_keys_recursive_functionality(self) -> None:
         """Test the _find_keys_recursive helper method functionality."""
         validator = ArtifactoryOSSValidator()
 
@@ -437,7 +437,7 @@ class TestArtifactoryOSSValidator:
         ]
         assert set(keys) == set(expected_keys)
 
-    def test_get_value_helper_method(self):
+    def test_get_value_helper_method(self) -> None:
         """Test the _get_value helper method."""
         validator = ArtifactoryOSSValidator()
 

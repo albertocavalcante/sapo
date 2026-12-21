@@ -1,5 +1,6 @@
 """File download utilities."""
 
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -28,17 +29,15 @@ def download_file(url: str, local_path: Path, timeout: int = 30) -> bool:
         local_path.parent.mkdir(parents=True, exist_ok=True)
     except (OSError, PermissionError) as e:
         console.print(
-            f"[bold red]Error creating directory {local_path.parent}: {str(e)}[/]"
+            f"[bold red]Error creating directory {local_path.parent}: {e!s}[/]"
         )
         return False
 
     # Use a temporary file during download
-    temp_file = None
     temp_path = None
     try:
-        temp_file = tempfile.NamedTemporaryFile(delete=False)
-        temp_path = Path(temp_file.name)
-        temp_file.close()
+        with tempfile.NamedTemporaryFile(delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
 
         console.print(f"[dim]URL: {url}[/dim]")
         with requests.get(url, stream=True, timeout=timeout) as response:
@@ -50,33 +49,33 @@ def download_file(url: str, local_path: Path, timeout: int = 30) -> bool:
                     "[yellow]Warning: Content length not provided by server, progress may be inaccurate[/]"
                 )
 
-            with ProgressTracker(
-                f"Downloading {local_path.name}", total_size
-            ) as progress:
-                with open(temp_path, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=8192):
-                        if chunk:  # filter out keep-alive new chunks
-                            f.write(chunk)
-                            progress.update(len(chunk))
+            with (
+                ProgressTracker(
+                    f"Downloading {local_path.name}", total_size
+                ) as progress,
+                temp_path.open("wb") as f,
+            ):
+                for chunk in response.iter_content(chunk_size=8192):
+                    if chunk:  # filter out keep-alive new chunks
+                        f.write(chunk)
+                        progress.update(len(chunk))
 
         # Move the temp file to the final destination
         try:
             temp_path.rename(local_path)
             return True
         except (OSError, PermissionError) as e:
-            console.print(f"[bold red]Error moving file to {local_path}: {str(e)}[/]")
+            console.print(f"[bold red]Error moving file to {local_path}: {e!s}[/]")
             return False
 
     except requests.exceptions.RequestException as e:
         error_type = type(e).__name__.replace("Exception", "")
-        error_msg = str(e) if str(e) else ""
+        error_msg = str(e) or ""
         console.print(f"[bold red]Error: {error_type} failed: {error_msg}[/]")
         return False
 
     finally:
         # Clean up temp file if it exists
         if temp_path and temp_path.exists():
-            try:
+            with contextlib.suppress(PermissionError):
                 temp_path.unlink(missing_ok=True)
-            except PermissionError:
-                pass  # Ignore permission errors during cleanup

@@ -2,6 +2,7 @@
 
 import platform
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -14,14 +15,14 @@ from sapo.cli.install_mode.docker.files import DockerFileManager, FileType
 
 
 @pytest.fixture
-def temp_data_dir():
+def temp_data_dir() -> Iterator[Path]:
     """Create a temporary directory for testing."""
     with tempfile.TemporaryDirectory() as tmpdir:
         yield Path(tmpdir)
 
 
 @pytest.fixture
-def docker_config(temp_data_dir):
+def docker_config(temp_data_dir: Path) -> DockerConfig:
     """Create a DockerConfig instance for testing."""
     return DockerConfig(
         version="7.111.4",
@@ -32,7 +33,7 @@ def docker_config(temp_data_dir):
 
 
 @pytest.fixture
-def mock_console():
+def mock_console() -> mock.MagicMock:
     """Create a mock console for testing."""
     console = mock.MagicMock(spec=Console)
     console.print = mock.MagicMock()
@@ -42,7 +43,9 @@ def mock_console():
 class TestDockerFileManager:
     """Tests for DockerFileManager."""
 
-    def test_initialization(self, docker_config, mock_console):
+    def test_initialization(
+        self, docker_config: DockerConfig, mock_console: mock.MagicMock
+    ) -> None:
         """Test DockerFileManager initialization."""
         manager = DockerFileManager(docker_config, mock_console)
 
@@ -65,8 +68,12 @@ class TestDockerFileManager:
     @mock.patch("sapo.cli.install_mode.docker.files.render_template_from_file")
     @mock.patch("sapo.cli.install_mode.docker.files.safe_write_file")
     def test_generate_env_file(
-        self, mock_write, mock_render, docker_config, mock_console
-    ):
+        self,
+        mock_write: mock.MagicMock,
+        mock_render: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test environment file generation."""
         # Setup mocks
         mock_render.return_value = "MOCK_ENV_CONTENT"
@@ -83,7 +90,7 @@ class TestDockerFileManager:
 
         # Check that the template was rendered
         mock_render.assert_called_once()
-        args, kwargs = mock_render.call_args
+        args, _kwargs = mock_render.call_args
         assert args[0] == "docker"
         assert args[1] == "env.j2"
         context = args[2]
@@ -96,6 +103,7 @@ class TestDockerFileManager:
         assert context["joinkey"] == docker_config.joinkey
 
         # Verify the file was written
+        assert docker_config.output_dir is not None
         mock_write.assert_called_once_with(
             docker_config.output_dir / ".env", "MOCK_ENV_CONTENT", False
         )
@@ -103,8 +111,12 @@ class TestDockerFileManager:
     @mock.patch("sapo.cli.install_mode.docker.files.render_template_from_file")
     @mock.patch("sapo.cli.install_mode.docker.files.safe_write_file")
     def test_generate_docker_compose(
-        self, mock_write, mock_render, docker_config, mock_console
-    ):
+        self,
+        mock_write: mock.MagicMock,
+        mock_render: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test docker-compose.yml generation."""
         # Setup mocks
         mock_render.return_value = "MOCK_COMPOSE_CONTENT"
@@ -121,7 +133,7 @@ class TestDockerFileManager:
 
         # Check that the template was rendered
         mock_render.assert_called_once()
-        args, kwargs = mock_render.call_args
+        args, _kwargs = mock_render.call_args
         assert args[0] == "docker"
         assert args[1] == "docker-compose.yml.j2"
         context = args[2]
@@ -135,6 +147,7 @@ class TestDockerFileManager:
         assert context["use_named_volumes"] is False
 
         # Verify the file was written
+        assert docker_config.output_dir is not None
         mock_write.assert_called_once_with(
             docker_config.output_dir / "docker-compose.yml",
             "MOCK_COMPOSE_CONTENT",
@@ -144,8 +157,12 @@ class TestDockerFileManager:
     @mock.patch("sapo.cli.install_mode.docker.files.render_template_from_file")
     @mock.patch("sapo.cli.install_mode.docker.files.safe_write_file")
     def test_generate_system_yaml(
-        self, mock_write, mock_render, docker_config, mock_console
-    ):
+        self,
+        mock_write: mock.MagicMock,
+        mock_render: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test system.yaml generation."""
         # Setup mocks
         mock_render.return_value = "MOCK_SYSTEM_YAML_CONTENT"
@@ -161,8 +178,9 @@ class TestDockerFileManager:
         assert result.success is True
 
         # Check that the template was rendered
+        assert docker_config.output_dir is not None
         mock_render.assert_called_once()
-        args, kwargs = mock_render.call_args
+        args, _kwargs = mock_render.call_args
         assert args[0] == "docker"
         assert args[1] == "system.yaml.j2"
         context = args[2]
@@ -189,13 +207,12 @@ class TestDockerFileManager:
     @mock.patch("sapo.cli.install_mode.docker.files.safe_write_file")
     def test_system_yaml_handles_directory_conflict(
         self,
-        mock_write,
-        mock_render,
-        mock_rmtree,
-        docker_config,
-        mock_console,
-        temp_data_dir,
-    ):
+        mock_write: mock.MagicMock,
+        mock_render: mock.MagicMock,
+        mock_rmtree: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test system.yaml handles the case where it's a directory."""
         # Setup mocks
         mock_render.return_value = "MOCK_SYSTEM_YAML_CONTENT"
@@ -233,13 +250,13 @@ class TestDockerFileManager:
     @mock.patch("sapo.cli.install_mode.docker.files.DockerFileManager._set_permissions")
     def test_generate_all_files(
         self,
-        mock_permissions,
-        mock_system,
-        mock_compose,
-        mock_env,
-        docker_config,
-        mock_console,
-    ):
+        mock_permissions: mock.MagicMock,
+        mock_system: mock.MagicMock,
+        mock_compose: mock.MagicMock,
+        mock_env: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test generating all required files."""
         # Setup mocks
         mock_env.return_value.success = True
@@ -274,8 +291,11 @@ class TestDockerFileManager:
 
     @mock.patch("sapo.cli.install_mode.docker.files.create_artifactory_structure")
     def test_create_directories(
-        self, mock_create_structure, docker_config, mock_console
-    ):
+        self,
+        mock_create_structure: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test directory creation for bind mounts."""
         # Setup mock
         mock_create_structure.return_value = {
@@ -306,7 +326,9 @@ class TestDockerFileManager:
             == docker_config.data_dir / "postgresql" / "data"
         )
 
-    def test_create_directories_with_named_volumes(self, docker_config, mock_console):
+    def test_create_directories_with_named_volumes(
+        self, docker_config: DockerConfig, mock_console: mock.MagicMock
+    ) -> None:
         """Test directory creation with named volumes."""
         # Create the manager with named volumes
         manager = DockerFileManager(docker_config, mock_console, use_named_volumes=True)
@@ -323,7 +345,12 @@ class TestDockerFileManager:
         assert (docker_config.data_dir / "etc").exists()
 
     @mock.patch("sapo.cli.install_mode.docker.files.set_directory_permissions")
-    def test_set_permissions(self, mock_set_permissions, docker_config, mock_console):
+    def test_set_permissions(
+        self,
+        mock_set_permissions: mock.MagicMock,
+        docker_config: DockerConfig,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test directory permission setting."""
         # Setup mock
         mock_set_permissions.return_value = (OperationStatus.SUCCESS, None)

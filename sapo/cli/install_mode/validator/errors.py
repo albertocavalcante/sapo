@@ -6,7 +6,7 @@ from typing import Any
 class ValidationError(Exception):
     """Raised when configuration validation fails."""
 
-    def __init__(self, message: str, errors: list[Any] | None = None):
+    def __init__(self, message: str, errors: list[Any] | None = None) -> None:
         """Initialize validation error.
 
         Args:
@@ -19,5 +19,3 @@ class ValidationError(Exception):
 
 class ConfigurationError(Exception):
     """Raised when configuration structure is invalid."""
-
-    pass

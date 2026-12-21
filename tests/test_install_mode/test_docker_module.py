@@ -12,7 +12,7 @@ from sapo.cli.install_mode.docker import generate_password
 class TestDockerUtils:
     """Test utility functions from the Docker module."""
 
-    def test_check_disk_space(self):
+    def test_check_disk_space(self) -> None:
         """Test the check_disk_space function."""
         # Create a temporary directory for testing
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -27,7 +27,7 @@ class TestDockerUtils:
             assert 0.0 <= percent_free <= 100.0
             assert free_gb <= total_gb  # Free space can't exceed total
 
-    def test_check_disk_space_error(self):
+    def test_check_disk_space_error(self) -> None:
         """Test check_disk_space when an error occurs."""
         # Test with a non-existent path that should cause an error
         nonexistent_path = Path("/this/path/should/not/exist/anywhere")
@@ -39,7 +39,7 @@ class TestDockerUtils:
         assert total_gb == 0.0
         assert percent_free == 0.0
 
-    def test_generate_password(self):
+    def test_generate_password(self) -> None:
         """Test the generate_password function."""
         # Get password for master key
         password = generate_password("master.key")
@@ -56,7 +56,7 @@ class TestDockerUtils:
         assert password != password3
 
         # Check that passwords contain required character types
-        def check_password_complexity(pwd):
+        def check_password_complexity(pwd: str) -> bool:
             has_uppercase = False
             has_lowercase = False
             has_digit = False
@@ -77,7 +77,7 @@ class TestDockerUtils:
         assert check_password_complexity(password)
         assert check_password_complexity(password3)
 
-    def test_safe_write_file_new_file(self):
+    def test_safe_write_file_new_file(self) -> None:
         """Test safe_write_file with a new file."""
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test_file.txt"
@@ -91,7 +91,7 @@ class TestDockerUtils:
             assert path.exists()
             assert path.read_text() == content
 
-    def test_safe_write_file_existing_file_non_interactive(self):
+    def test_safe_write_file_existing_file_non_interactive(self) -> None:
         """Test safe_write_file with an existing file in non-interactive mode."""
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "test_file.txt"
@@ -107,7 +107,9 @@ class TestDockerUtils:
             assert path.read_text() == "New content"
 
     @mock.patch("sapo.cli.install_mode.common.file_utils.typer.confirm")
-    def test_safe_write_file_existing_file_interactive_confirm(self, mock_confirm):
+    def test_safe_write_file_existing_file_interactive_confirm(
+        self, mock_confirm: mock.MagicMock
+    ) -> None:
         """Test safe_write_file with an existing file, user confirms overwrite."""
         mock_confirm.return_value = True
 

@@ -1,6 +1,7 @@
 """Tests for Artifactory installation."""
 
 from pathlib import Path
+from unittest import mock
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,7 +18,7 @@ from sapo.cli.artifactory import (
 from sapo.cli.platform import Platform
 
 
-def test_artifactory_package():
+def test_artifactory_package() -> None:
     """Test ArtifactoryPackage model."""
     pkg = ArtifactoryPackage(version="1.0.0", platform=Platform.DARWIN)
     assert pkg.version == "1.0.0"
@@ -29,7 +30,7 @@ def test_artifactory_package():
     assert pkg.filename == "jfrog-artifactory-oss-1.0.0-windows.zip"
 
 
-def test_artifactory_config():
+def test_artifactory_config() -> None:
     """Test ArtifactoryConfig initialization and properties."""
     config = ArtifactoryConfig(
         version="1.0.0",
@@ -63,7 +64,7 @@ def test_artifactory_config():
     )
 
 
-def test_artifactory_config_validation():
+def test_artifactory_config_validation() -> None:
     """Test ArtifactoryConfig validation."""
     # Test empty version
     with pytest.raises(ValueError, match="Version must be a non-empty string"):
@@ -72,13 +73,13 @@ def test_artifactory_config_validation():
     # Test invalid version format
     with pytest.raises(
         ValueError,
-        match="Version must be in format X.Y.Z where X, Y, and Z are numbers",
+        match=r"Version must be in format X\.Y\.Z where X, Y, and Z are numbers",
     ):
         ArtifactoryConfig(version="1.0")
 
     # Test non-string version
     with pytest.raises(ValueError, match="Version must be a non-empty string"):
-        ArtifactoryConfig(version=None)
+        ArtifactoryConfig(version=None)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
 
     # Test invalid version formats
     invalid_versions = [
@@ -93,7 +94,7 @@ def test_artifactory_config_validation():
     for version in invalid_versions:
         with pytest.raises(
             ValueError,
-            match="Version must be in format X.Y.Z where X, Y, and Z are numbers",
+            match=r"Version must be in format X\.Y\.Z where X, Y, and Z are numbers",
         ):
             ArtifactoryConfig(version=version)
 
@@ -117,14 +118,14 @@ def test_artifactory_config_validation():
 @patch("sapo.cli.artifactory.setup_signal_handlers")
 @patch("sapo.cli.artifactory.register_temp_file")
 def test_install_artifactory_success(
-    mock_register_temp,
-    mock_setup_signals,
-    mock_verify_checksum,
-    mock_extract,
-    mock_download,
-    mock_confirm,
-    tmp_path,
-):
+    mock_register_temp: mock.MagicMock,
+    mock_setup_signals: mock.MagicMock,
+    mock_verify_checksum: mock.MagicMock,
+    mock_extract: mock.MagicMock,
+    mock_download: mock.MagicMock,
+    mock_confirm: mock.MagicMock,
+    tmp_path: Path,
+) -> None:
     """Test successful Artifactory installation."""
     # Mock user confirmations
     mock_confirm.return_value = True
@@ -153,7 +154,9 @@ def test_install_artifactory_success(
 
 
 @patch("typer.confirm")
-def test_install_artifactory_user_cancelled(mock_confirm, tmp_path):
+def test_install_artifactory_user_cancelled(
+    mock_confirm: mock.MagicMock, tmp_path: Path
+) -> None:
     """Test Artifactory installation cancelled by user."""
     mock_confirm.return_value = False
 
@@ -165,7 +168,9 @@ def test_install_artifactory_user_cancelled(mock_confirm, tmp_path):
 
 @patch("typer.confirm")
 @patch("sapo.cli.artifactory.download_file")
-def test_install_artifactory_download_failed(mock_download, mock_confirm, tmp_path):
+def test_install_artifactory_download_failed(
+    mock_download: mock.MagicMock, mock_confirm: mock.MagicMock, tmp_path: Path
+) -> None:
     """Test Artifactory installation with download failure."""
     mock_confirm.return_value = True
     mock_download.return_value = False
@@ -180,8 +185,11 @@ def test_install_artifactory_download_failed(mock_download, mock_confirm, tmp_pa
 @patch("sapo.cli.artifactory.download_file")
 @patch("sapo.cli.artifactory.verify_checksum")
 def test_install_artifactory_checksum_failed(
-    mock_verify_checksum, mock_download, mock_confirm, tmp_path
-):
+    mock_verify_checksum: mock.MagicMock,
+    mock_download: mock.MagicMock,
+    mock_confirm: mock.MagicMock,
+    tmp_path: Path,
+) -> None:
     """Test Artifactory installation with checksum verification failure."""
     mock_confirm.return_value = True
     mock_download.return_value = True
@@ -197,7 +205,7 @@ def test_install_artifactory_checksum_failed(
 
 
 @patch("requests.head")
-def test_show_info_success(mock_head, tmp_path):
+def test_show_info_success(mock_head: mock.MagicMock, tmp_path: Path) -> None:
     """Test showing installation info with successful URL check."""
     mock_response = MagicMock()
     mock_response.status_code = 200
@@ -212,7 +220,7 @@ def test_show_info_success(mock_head, tmp_path):
 
 
 @patch("requests.head")
-def test_show_info_failure(mock_head, tmp_path):
+def test_show_info_failure(mock_head: mock.MagicMock, tmp_path: Path) -> None:
     """Test showing installation info with failed URL check."""
     mock_head.side_effect = Exception("Network error")
 
@@ -224,9 +232,11 @@ def test_show_info_failure(mock_head, tmp_path):
     mock_head.assert_called_once()
 
 
-@patch("sapo.cli.version.get_available_versions")
-@patch("sapo.cli.version.display_versions_table")
-def test_list_versions_success(mock_display, mock_get_versions):
+@patch("sapo.cli.artifactory.get_available_versions")
+@patch("sapo.cli.artifactory.display_versions_table")
+def test_list_versions_success(
+    mock_display: mock.MagicMock, mock_get_versions: mock.MagicMock
+) -> None:
     """Test successful version listing."""
     mock_get_versions.return_value = ["7.98.17", "7.98.16", "7.98.15"]
     list_versions()
@@ -235,8 +245,8 @@ def test_list_versions_success(mock_display, mock_get_versions):
     mock_display.assert_called_once()
 
 
-@patch("sapo.cli.version.get_available_versions")
-def test_list_versions_error(mock_get_versions):
+@patch("sapo.cli.artifactory.get_available_versions")
+def test_list_versions_error(mock_get_versions: mock.MagicMock) -> None:
     """Test version listing with error."""
     mock_get_versions.side_effect = Exception("Network error")
 
@@ -244,21 +254,21 @@ def test_list_versions_error(mock_get_versions):
         list_versions()
 
 
-def test_get_default_dest_dir_windows():
+def test_get_default_dest_dir_windows() -> None:
     """Test default destination directory for Windows."""
     with patch("pathlib.Path.home", return_value=Path("/home/user")):
         path = get_default_dest_dir(Platform.WINDOWS)
         assert path == Path("/home/user/AppData/Local/Programs/Artifactory")
 
 
-def test_get_default_dest_dir_darwin():
+def test_get_default_dest_dir_darwin() -> None:
     """Test default destination directory for macOS."""
     with patch("pathlib.Path.home", return_value=Path("/home/user")):
         path = get_default_dest_dir(Platform.DARWIN)
         assert path == Path("/home/user/dev/tools")
 
 
-def test_get_default_dest_dir_linux():
+def test_get_default_dest_dir_linux() -> None:
     """Test default destination directory for Linux."""
     with patch("pathlib.Path.home", return_value=Path("/home/user")):
         path = get_default_dest_dir(Platform.LINUX)
@@ -271,13 +281,13 @@ def test_get_default_dest_dir_linux():
 @patch("sapo.cli.artifactory.setup_signal_handlers")
 @patch("sapo.cli.artifactory.register_temp_file")
 def test_install_artifactory_non_interactive(
-    mock_register_temp,
-    mock_setup_signals,
-    mock_verify_checksum,
-    mock_extract,
-    mock_download,
-    tmp_path,
-):
+    mock_register_temp: mock.MagicMock,
+    mock_setup_signals: mock.MagicMock,
+    mock_verify_checksum: mock.MagicMock,
+    mock_extract: mock.MagicMock,
+    mock_download: mock.MagicMock,
+    tmp_path: Path,
+) -> None:
     """Test non-interactive Artifactory installation."""
     # Mock successful operations
     mock_download.return_value = True
@@ -306,8 +316,11 @@ def test_install_artifactory_non_interactive(
 @patch("sapo.cli.artifactory.download_file")
 @patch("sapo.cli.artifactory.extract_archive")
 def test_install_artifactory_extract_failed(
-    mock_extract, mock_download, mock_confirm, tmp_path
-):
+    mock_extract: mock.MagicMock,
+    mock_download: mock.MagicMock,
+    mock_confirm: mock.MagicMock,
+    tmp_path: Path,
+) -> None:
     """Test Artifactory installation with extraction failure."""
     mock_confirm.return_value = True
     mock_download.return_value = True

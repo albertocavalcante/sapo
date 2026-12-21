@@ -16,7 +16,7 @@ def main() -> int:
     try:
         app()
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - last-resort handler for the CLI
         print(f"Error: {e}")
         return 1
 

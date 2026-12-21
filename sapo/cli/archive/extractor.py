@@ -87,7 +87,7 @@ def _extract_tar_member(
                         with open(target_path, "wb"):
                             pass
             return True, None
-        elif member.isfile():
+        if member.isfile():
             source_file = tar.extractfile(member)
             if source_file is not None:
                 with source_file as source, open(target_path, "wb") as target:
@@ -100,7 +100,7 @@ def _extract_tar_member(
             os.chmod(target_path, member.mode)
         return True, None
     except (OSError, PermissionError) as e:
-        return False, f"Error extracting {member.name}: {str(e)}"
+        return False, f"Error extracting {member.name}: {e!s}"
 
 
 def _extract_tar_archive(
@@ -167,7 +167,7 @@ def _extract_zip_archive(
                     continue
 
                 # Check for path traversal attempts
-                if member.startswith("..") or member.startswith("/") or ".." in member:
+                if member.startswith(("..", "/")) or ".." in member:
                     console.print(
                         f"[yellow]Skipping potentially unsafe path: {member}[/yellow]"
                     )
@@ -211,11 +211,11 @@ def _extract_zip_archive(
                         if info.external_attr > 0:
                             os.chmod(target_path, (info.external_attr >> 16) & 0o777)
                     except (OSError, PermissionError) as e:
-                        return False, f"Error extracting {member}: {str(e)}"
+                        return False, f"Error extracting {member}: {e!s}"
 
             return True, None
     except (OSError, PermissionError) as e:
-        return False, f"Error extracting archive: {str(e)}"
+        return False, f"Error extracting archive: {e!s}"
 
 
 def extract_archive(
@@ -240,7 +240,7 @@ def extract_archive(
         try:
             extract_to.mkdir(parents=True, exist_ok=True)
         except (OSError, PermissionError) as e:
-            return False, f"Error creating directory: {str(e)}"
+            return False, f"Error creating directory: {e!s}"
 
         # Check for existing files
         success, error = _check_existing_files(extract_to)
@@ -250,12 +250,11 @@ def extract_archive(
         # Extract based on file type
         if archive_path.name.endswith((".tar.gz", ".tgz")):
             return _extract_tar_archive(archive_path, extract_to, verbose)
-        elif archive_path.suffix == ".zip":
+        if archive_path.suffix == ".zip":
             return _extract_zip_archive(archive_path, extract_to, verbose)
-        else:
-            return False, f"Unsupported archive format: {archive_path.suffix}"
+        return False, f"Unsupported archive format: {archive_path.suffix}"
 
     except (OSError, PermissionError) as e:
-        return False, f"Error accessing archive: {str(e)}"
+        return False, f"Error accessing archive: {e!s}"
     except (tarfile.TarError, zipfile.BadZipFile) as e:
-        return False, f"Error reading archive: {str(e)}"
+        return False, f"Error reading archive: {e!s}"

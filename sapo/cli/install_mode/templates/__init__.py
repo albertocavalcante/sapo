@@ -37,7 +37,7 @@ def render_template_from_file(
 
     # Create Jinja environment
     # Autoescape would break Docker Compose and shell script generation
-    env = Environment(  # nosec B701
+    env = Environment(  # noqa: S701  # nosec B701
         loader=FileSystemLoader(module_path),
         trim_blocks=True,
         lstrip_blocks=True,
@@ -49,7 +49,7 @@ def render_template_from_file(
 
     if output_path:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_path, "w") as f:
+        with output_path.open("w") as f:
             f.write(rendered)
 
     return rendered

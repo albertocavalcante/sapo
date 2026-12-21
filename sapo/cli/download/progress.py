@@ -1,6 +1,6 @@
 """Progress tracking utilities."""
 
-from typing import Any
+from typing import Self
 
 from rich.console import Console
 from rich.progress import (
@@ -18,7 +18,7 @@ console = Console()
 class ProgressTracker:
     """A context manager for tracking download progress."""
 
-    def __init__(self, description: str, total: int):
+    def __init__(self, description: str, total: int) -> None:
         """
         Initialize the progress tracker.
 
@@ -36,14 +36,12 @@ class ProgressTracker:
         )
         self.task = self.progress.add_task(description, total=total)
 
-    def __enter__(self) -> "ProgressTracker":
+    def __enter__(self) -> Self:
         """Start the progress tracking."""
         self.progress.start()
         return self
 
-    def __exit__(
-        self, exc_type: type | None, exc_val: Exception | None, exc_tb: Any
-    ) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         """Stop the progress tracking."""
         self.progress.stop()
 

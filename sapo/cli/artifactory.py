@@ -1,6 +1,7 @@
 """JFrog Artifactory OSS installer module."""
 
 import os
+from http import HTTPStatus
 from pathlib import Path
 
 import requests
@@ -14,6 +15,7 @@ from .checksum import verify_checksum
 from .cleanup import register_temp_file, setup_signal_handlers
 from .download import download_file
 from .platform import Platform, get_current_platform
+from .version import display_versions_table, get_available_versions
 
 console = Console()
 
@@ -66,7 +68,7 @@ class ArtifactoryConfig:
         keep_archive: bool = False,
         verify_checksum: bool = True,
         verbose: bool = False,
-    ):
+    ) -> None:
         """
         Initialize Artifactory configuration.
 
@@ -81,7 +83,7 @@ class ArtifactoryConfig:
         Raises:
             ValueError: If version is invalid or empty
         """
-        if not version or not isinstance(version, str):
+        if not version:
             raise ValueError("Version must be a non-empty string")
 
         try:
@@ -90,7 +92,7 @@ class ArtifactoryConfig:
         except ValueError:
             raise ValueError(
                 "Version must be in format X.Y.Z where X, Y, and Z are numbers"
-            )
+            ) from None
 
         self.version = version
         self.platform = platform or get_current_platform()
@@ -204,7 +206,7 @@ def install_artifactory(
         else:
             console.print("[red]Extract path does not exist![/red]")
     except Exception as e:
-        console.print(f"[yellow]Error checking extract path: {str(e)}[/yellow]")
+        console.print(f"[yellow]Error checking extract path: {e!s}[/yellow]")
 
     if not config.keep_archive:
         try:
@@ -223,8 +225,6 @@ def list_versions(limit: int = 10) -> None:
         config = ArtifactoryConfig(version="7.98.17", platform=current_platform)
 
         # Get available versions
-        from .version import display_versions_table, get_available_versions
-
         versions = get_available_versions(config.base_url)
 
         # Display versions table
@@ -238,8 +238,8 @@ def list_versions(limit: int = 10) -> None:
         )
 
     except Exception as e:
-        console.print(f"[bold red]Error fetching versions: {str(e)}[/]")
-        raise typer.Exit(code=1)
+        console.print(f"[bold red]Error fetching versions: {e!s}[/]")
+        raise typer.Exit(code=1) from e
 
 
 def show_info(config: ArtifactoryConfig) -> None:
@@ -258,11 +258,11 @@ def show_info(config: ArtifactoryConfig) -> None:
         response = requests.head(download_url, timeout=5)
         status = (
             f"[green]Available ({response.status_code})[/]"
-            if response.status_code == 200
+            if response.status_code == HTTPStatus.OK
             else f"[red]Not Available ({response.status_code})[/]"
         )
     except Exception as e:
-        status = f"[red]Error: {str(e)}[/]"
+        status = f"[red]Error: {e!s}[/]"
 
     console.print(f"Platform: [blue]{config.platform.value}[/]")
     console.print(f"  Filename: {pkg.filename}")

@@ -3,4 +3,4 @@
 from .downloader import download_file
 from .progress import ProgressTracker
 
-__all__ = ["download_file", "ProgressTracker"]
+__all__ = ["ProgressTracker", "download_file"]

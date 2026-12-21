@@ -1,5 +1,6 @@
 """Test release notes functionality."""
 
+from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -57,14 +58,13 @@ MOCK_HTML_CONTENT = """
 
 
 @pytest.fixture
-def mock_session():
+def mock_session() -> mock.AsyncMock:
     """Create a mock aiohttp ClientSession."""
-    session = AsyncMock(spec=aiohttp.ClientSession)
-    return session
+    return AsyncMock(spec=aiohttp.ClientSession)
 
 
 @pytest.mark.asyncio
-async def test_get_map_info(mock_session):
+async def test_get_map_info(mock_session: mock.AsyncMock) -> None:
     """Test map info retrieval with both success and failure scenarios."""
     # Success case
     mock_response_success = AsyncMock()
@@ -93,7 +93,7 @@ async def test_get_map_info(mock_session):
 
 
 @pytest.mark.asyncio
-async def test_get_topics(mock_session):
+async def test_get_topics(mock_session: mock.AsyncMock) -> None:
     """Test topics retrieval with both success and failure scenarios."""
     # Success case
     mock_response_success = AsyncMock()
@@ -122,7 +122,7 @@ async def test_get_topics(mock_session):
 
 
 @pytest.mark.asyncio
-async def test_find_target_topic():
+async def test_find_target_topic() -> None:
     """Test finding target topic."""
     topics = [
         {"id": "topic-1", "title": "Artifactory 7.104.14 Release Notes"},
@@ -139,7 +139,7 @@ async def test_find_target_topic():
 
 
 @pytest.mark.asyncio
-async def test_parse_release_content():
+async def test_parse_release_content() -> None:
     """Test parsing release content with various inputs."""
     # Test successful parsing
     content = MOCK_HTML_CONTENT
@@ -161,7 +161,7 @@ async def test_parse_release_content():
 
 
 @pytest.mark.asyncio
-async def test_get_release_notes_success():
+async def test_get_release_notes_success() -> None:
     """Test successful release notes retrieval - complete happy path."""
     # Mock responses
     map_response = AsyncMock()
@@ -207,7 +207,7 @@ async def test_get_release_notes_success():
 
 
 @pytest.mark.asyncio
-async def test_get_release_notes_failure_cases():
+async def test_get_release_notes_failure_cases() -> None:
     """Test all failure paths in release notes retrieval."""
     # Create session factory for all tests
     session_factory = AsyncMock(spec=aiohttp.ClientSession)
@@ -269,7 +269,7 @@ async def test_get_release_notes_failure_cases():
 
 
 @pytest.mark.asyncio
-async def test_list_available_versions():
+async def test_list_available_versions() -> None:
     """Test version listing with various scenarios."""
     mock_html = """
     <html>
@@ -315,7 +315,7 @@ async def test_list_available_versions():
 
 
 @pytest.mark.asyncio
-async def test_display_release_notes():
+async def test_display_release_notes() -> None:
     """Test display of release notes with both success and failure cases."""
     mock_notes = {
         "version": "7.104.14",
@@ -374,7 +374,7 @@ async def test_display_release_notes():
         assert mock_print.call_count > 0
 
 
-def test_debug_print():
+def test_debug_print() -> None:
     """Test debug print function behavior."""
     with patch("rich.console.Console.print") as mock_print:
         debug_print("test message", True)

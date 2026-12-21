@@ -18,7 +18,7 @@ from sapo.cli.install_mode.docker.config import DatabaseType, DockerConfig
 class TestSafeWriteFile:
     """Test safe file writing operations."""
 
-    def test_safe_write_file_success(self):
+    def test_safe_write_file_success(self) -> None:
         """Test successful file writing."""
         with tempfile.TemporaryDirectory() as temp_dir:
             test_file = Path(temp_dir) / "test.txt"
@@ -31,7 +31,7 @@ class TestSafeWriteFile:
             assert test_file.exists()
             assert test_file.read_text() == content
 
-    def test_safe_write_file_creates_parent_directories(self):
+    def test_safe_write_file_creates_parent_directories(self) -> None:
         """Test that parent directories are created automatically."""
         with tempfile.TemporaryDirectory() as temp_dir:
             nested_file = Path(temp_dir) / "nested" / "dir" / "test.txt"
@@ -43,7 +43,7 @@ class TestSafeWriteFile:
             assert nested_file.exists()
             assert nested_file.read_text() == content
 
-    def test_safe_write_file_handles_directory_conflict_non_interactive(self):
+    def test_safe_write_file_handles_directory_conflict_non_interactive(self) -> None:
         """Test handling when target path is a directory in non-interactive mode."""
         with tempfile.TemporaryDirectory() as temp_dir:
             # Create a directory where we want to write a file
@@ -56,7 +56,7 @@ class TestSafeWriteFile:
             assert result.status == OperationStatus.ERROR
             assert conflict_path.is_dir()  # Directory should still exist
 
-    def test_safe_write_file_handles_write_error(self):
+    def test_safe_write_file_handles_write_error(self) -> None:
         """Test handling of file write errors."""
         with tempfile.TemporaryDirectory() as temp_dir:
             test_file = Path(temp_dir) / "test.txt"
@@ -70,7 +70,7 @@ class TestSafeWriteFile:
                 assert result.success is False
                 assert result.status == OperationStatus.ERROR
 
-    def test_safe_write_file_overwrites_existing_file_non_interactive(self):
+    def test_safe_write_file_overwrites_existing_file_non_interactive(self) -> None:
         """Test that existing files are overwritten in non-interactive mode."""
         with tempfile.TemporaryDirectory() as temp_dir:
             test_file = Path(temp_dir) / "existing.txt"
@@ -85,7 +85,7 @@ class TestSafeWriteFile:
 class TestDockerConfigSecurity:
     """Test DockerConfig security features."""
 
-    def test_password_generation_security_properties(self):
+    def test_password_generation_security_properties(self) -> None:
         """Test that generated passwords meet security requirements."""
         config = DockerConfig(version="7.111.4")
 
@@ -111,7 +111,7 @@ class TestDockerConfigSecurity:
                 f"Password should not contain dangerous character: {char}"
             )
 
-    def test_password_consistency(self):
+    def test_password_consistency(self) -> None:
         """Test that password generation is consistent for the same key."""
         config = DockerConfig(version="7.111.4")
 
@@ -122,7 +122,7 @@ class TestDockerConfigSecurity:
         assert password1 == password2
         assert password1 == password3
 
-    def test_password_uniqueness(self):
+    def test_password_uniqueness(self) -> None:
         """Test that different keys generate different passwords."""
         config = DockerConfig(version="7.111.4")
 
@@ -131,7 +131,7 @@ class TestDockerConfigSecurity:
 
         assert password1 != password2
 
-    def test_joinkey_generation_security(self):
+    def test_joinkey_generation_security(self) -> None:
         """Test that join keys are generated securely."""
         config = DockerConfig(version="7.111.4")
 
@@ -147,14 +147,14 @@ class TestDockerConfigSecurity:
         joinkey2 = config.generate_joinkey()
         assert joinkey == joinkey2
 
-    def test_joinkey_custom_value(self):
+    def test_joinkey_custom_value(self) -> None:
         """Test that custom join keys are preserved."""
         custom_key = "custom123456789abcdef"
         config = DockerConfig(version="7.111.4", joinkey=custom_key)
 
         assert config.generate_joinkey() == custom_key
 
-    def test_joinkey_uniqueness_across_instances(self):
+    def test_joinkey_uniqueness_across_instances(self) -> None:
         """Test that different config instances generate different join keys."""
         config1 = DockerConfig(version="7.111.4")
         config2 = DockerConfig(version="7.111.4")
@@ -168,7 +168,7 @@ class TestDockerConfigSecurity:
 class TestDockerConfigDatabase:
     """Test DockerConfig database configuration."""
 
-    def test_database_type_postgresql_properties(self):
+    def test_database_type_postgresql_properties(self) -> None:
         """Test PostgreSQL database configuration properties."""
         config = DockerConfig(
             version="7.111.4",
@@ -183,7 +183,7 @@ class TestDockerConfigDatabase:
         assert config.postgres_user == "custom_user"
         assert config.postgres_db == "custom_db"
 
-    def test_database_type_derby_properties(self):
+    def test_database_type_derby_properties(self) -> None:
         """Test Derby database configuration properties."""
         config = DockerConfig(version="7.111.4", database_type=DatabaseType.DERBY)
 
@@ -191,7 +191,7 @@ class TestDockerConfigDatabase:
         assert config.use_postgres is False
         assert config.use_derby is True
 
-    def test_default_database_type(self):
+    def test_default_database_type(self) -> None:
         """Test that PostgreSQL is the default database type."""
         config = DockerConfig(version="7.111.4")
 
@@ -199,7 +199,7 @@ class TestDockerConfigDatabase:
         assert config.use_postgres is True
         assert config.use_derby is False
 
-    def test_postgres_defaults(self):
+    def test_postgres_defaults(self) -> None:
         """Test PostgreSQL default configuration values."""
         config = DockerConfig(version="7.111.4")
 
@@ -210,7 +210,7 @@ class TestDockerConfigDatabase:
 class TestDockerConfigPaths:
     """Test DockerConfig path handling."""
 
-    def test_default_paths(self):
+    def test_default_paths(self) -> None:
         """Test default path configuration."""
         config = DockerConfig(version="7.111.4")
 
@@ -219,7 +219,7 @@ class TestDockerConfigPaths:
         assert config.output_dir == Path.home() / ".jfrog" / "artifactory" / "docker"
         assert config.port == 8082
 
-    def test_custom_paths(self):
+    def test_custom_paths(self) -> None:
         """Test custom path configuration."""
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir) / "custom_data"
@@ -233,7 +233,7 @@ class TestDockerConfigPaths:
             assert config.output_dir == output_dir
             assert config.port == 9999
 
-    def test_path_absolute_conversion(self):
+    def test_path_absolute_conversion(self) -> None:
         """Test that paths are handled properly for absolute conversion."""
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir) / "test_data"
@@ -248,12 +248,12 @@ class TestDockerConfigPaths:
 class TestDockerConfigValidation:
     """Test DockerConfig validation and error handling."""
 
-    def test_version_required(self):
+    def test_version_required(self) -> None:
         """Test that version is required."""
-        with pytest.raises(ValueError):
-            DockerConfig()  # Missing required version
+        with pytest.raises(ValueError, match="Field required"):
+            DockerConfig()  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
 
-    def test_version_string_validation(self):
+    def test_version_string_validation(self) -> None:
         """Test version string validation."""
         # Valid versions should work
         config1 = DockerConfig(version="7.111.4")
@@ -264,7 +264,7 @@ class TestDockerConfigValidation:
         assert config2.version == "latest"
         assert config3.version == "7.111.4-alpine"
 
-    def test_port_validation(self):
+    def test_port_validation(self) -> None:
         """Test port number validation."""
         # Valid ports should work
         config1 = DockerConfig(version="7.111.4", port=8080)

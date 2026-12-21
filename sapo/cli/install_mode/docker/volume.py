@@ -7,19 +7,20 @@ Artifactory data between Docker volumes.
 import datetime
 import json
 import subprocess  # nosec B404
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from rich.console import Console
-import os
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from ..common import OperationStatus, run_docker_command
+from sapo.cli.install_mode.common import OperationStatus, run_docker_command
+
+BYTES_PER_UNIT = 1024
 
 
-class VolumeType(str, Enum):
+class VolumeType(StrEnum):
     """Types of volumes used by Artifactory."""
 
     DATA = "data"
@@ -37,7 +38,7 @@ class VolumeManager:
         self,
         console: Console | None = None,
         volume_prefix: str = "artifactory",
-    ):
+    ) -> None:
         """Initialize volume manager.
 
         Args:
@@ -48,12 +49,14 @@ class VolumeManager:
         self.volume_prefix = volume_prefix
         self.default_labels = {
             "com.jfrog.artifactory.managed-by": "sapo",
-            "com.jfrog.artifactory.created-at": datetime.datetime.now().isoformat(),
+            "com.jfrog.artifactory.created-at": datetime.datetime.now()
+            .astimezone()
+            .isoformat(),
         }
 
     def _run_command(
         self, cmd: list[str], check: bool = True, capture_output: bool = True
-    ) -> subprocess.CompletedProcess:
+    ) -> subprocess.CompletedProcess[str]:
         """Run a command and return the result.
 
         Args:
@@ -62,7 +65,7 @@ class VolumeManager:
             capture_output: Whether to capture output
 
         Returns:
-            subprocess.CompletedProcess: Command result
+            subprocess.CompletedProcess[str]: Command result
 
         Raises:
             subprocess.CalledProcessError: If command fails and check is True
@@ -111,16 +114,17 @@ class VolumeManager:
                 ]
             )
 
-            volumes = []
+            volumes: list[dict[str, str]] = []
             for line in result.stdout.strip().split("\n"):
                 if not line:
                     continue
-                parts = line.split(",")
-                if len(parts) >= 3:
-                    name, driver, mountpoint = parts
-                    volumes.append(
-                        {"name": name, "driver": driver, "mountpoint": mountpoint}
-                    )
+                match line.split(",", maxsplit=2):
+                    case [name, driver, mountpoint]:
+                        volumes.append(
+                            {"name": name, "driver": driver, "mountpoint": mountpoint}
+                        )
+                    case _:  # not a volume line
+                        continue
             return volumes
         except Exception as e:
             self.console.print(f"[red]Error listing volumes: {e}[/]")
@@ -155,7 +159,7 @@ class VolumeManager:
 
         # Generate volume name with timestamp if suffix not provided
         if not name_suffix:
-            timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+            timestamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
             name_suffix = timestamp
 
         volume_name = f"{self.volume_prefix}_{volume_type.value}_{name_suffix}"
@@ -168,8 +172,8 @@ class VolumeManager:
 
         # Handle explicit host path binding
         if host_path:
-            # Ensure the path exists (tests mock os.makedirs)
-            os.makedirs(host_path, exist_ok=True)
+            # Ensure the path exists
+            host_path.mkdir(parents=True, exist_ok=True)
 
             # Create driver options if not provided
             if not driver_opts:
@@ -284,7 +288,7 @@ class VolumeManager:
             return OperationStatus.ERROR, None
 
         backup_path.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        timestamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
 
         # Use .tar.gz extension if compressing
         if compress:
@@ -333,7 +337,7 @@ class VolumeManager:
                     metadata_file = (
                         backup_path / f"{volume_name}_{timestamp}_metadata.json"
                     )
-                    with open(metadata_file, "w") as f:
+                    with metadata_file.open("w") as f:
                         json.dump(volume_info, f, indent=2)
 
                     self.console.print(
@@ -392,7 +396,9 @@ class VolumeManager:
                 return OperationStatus.ERROR, None
 
             try:
-                timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+                timestamp = (
+                    datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
+                )
                 display_name = f"Restored {volume_type.value} ({timestamp})"
 
                 # Extract original volume name from backup filename for labels
@@ -401,7 +407,9 @@ class VolumeManager:
                 # Add metadata about restore operation
                 labels = {
                     "com.jfrog.artifactory.restored-from": original_name,
-                    "com.jfrog.artifactory.restored-at": datetime.datetime.now().isoformat(),
+                    "com.jfrog.artifactory.restored-at": datetime.datetime.now()
+                    .astimezone()
+                    .isoformat(),
                     "com.jfrog.artifactory.backup-file": backup_file.name,
                 }
 
@@ -483,8 +491,6 @@ class VolumeManager:
         try:
             result = self._run_command(["docker", "volume", "inspect", volume_name])
 
-            import json
-
             volumes: list[dict[str, Any]] = json.loads(result.stdout)
             if volumes and len(volumes) > 0:
                 volume_info: dict[str, Any] = volumes[0]
@@ -534,8 +540,8 @@ class VolumeManager:
             size_human = float(size_bytes)
             unit_index = 0
 
-            while size_human > 1024 and unit_index < len(units) - 1:
-                size_human /= 1024
+            while size_human > BYTES_PER_UNIT and unit_index < len(units) - 1:
+                size_human /= BYTES_PER_UNIT
                 unit_index += 1
 
             return (size_bytes, f"{size_human:.2f} {units[unit_index]}")
@@ -602,13 +608,13 @@ class VolumeManager:
             Dict[VolumeType, str]: Map of volume types to volume names
         """
         if not name_suffix:
-            timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+            timestamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
             name_suffix = timestamp
 
-        volumes = {}
+        volumes: dict[VolumeType, str] = {}
 
         # Create base labels
-        all_labels = {}
+        all_labels: dict[str, str] = {}
         if labels:
             all_labels.update(labels)
 
@@ -618,7 +624,7 @@ class VolumeManager:
 
         # Add installation timestamp
         all_labels["com.jfrog.artifactory.install-timestamp"] = (
-            datetime.datetime.now().isoformat()
+            datetime.datetime.now().astimezone().isoformat()
         )
 
         # Create default size options if not provided
@@ -632,12 +638,12 @@ class VolumeManager:
             }
 
         # Normalize host_paths if provided (to handle string keys)
-        normalized_host_paths = {}
+        normalized_host_paths: dict[VolumeType, Path] = {}
         if host_paths:
             for key, path in host_paths.items():
                 if isinstance(key, VolumeType):
                     normalized_host_paths[key] = path
-                elif isinstance(key, str):
+                else:
                     try:
                         normalized_host_paths[VolumeType(key)] = path
                     except ValueError:
@@ -666,14 +672,11 @@ class VolumeManager:
 
                 # Get driver options for this volume type
                 driver_opts = None
-                if driver and driver != "local" and size_opts:
-                    if isinstance(size_opts, dict):
-                        # Handle both string and enum keys
-                        if volume_type in size_opts:
-                            driver_opts = size_opts[volume_type]
-                        elif volume_type.value in size_opts:
-                            driver_opts = size_opts[volume_type.value]
-                        # If no specific size opts found, use default
+                if driver and driver != "local":
+                    # Callers may key sizes by enum member or by its value
+                    driver_opts = size_opts.get(volume_type) or size_opts.get(
+                        volume_type.value
+                    )
 
                 # Create the volume
                 volume_name = self.create_volume(
@@ -693,13 +696,13 @@ class VolumeManager:
                 )
 
                 # Clean up created volumes on failure
-                for created_type, created_name in volumes.items():
+                for created_name in volumes.values():
                     self.console.print(
                         f"[yellow]Cleaning up volume {created_name}...[/]"
                     )
                     self.delete_volume(created_name, force=True)
 
-                raise RuntimeError(f"Failed to create volume set: {e}")
+                raise RuntimeError(f"Failed to create volume set: {e}") from e
 
         return volumes
 
@@ -716,7 +719,7 @@ class VolumeManager:
         """
         compose_volumes: dict[str, dict[str, str | bool]] = {}
 
-        for volume_type, volume_name in volumes.items():
+        for volume_name in volumes.values():
             compose_volumes[volume_name] = {"external": True}
 
         return compose_volumes
@@ -824,7 +827,9 @@ class VolumeManager:
                 # Update volume labels to indicate migration source
                 labels = {
                     "com.jfrog.artifactory.migrated-from": str(source_path),
-                    "com.jfrog.artifactory.migrated-at": datetime.datetime.now().isoformat(),
+                    "com.jfrog.artifactory.migrated-at": datetime.datetime.now()
+                    .astimezone()
+                    .isoformat(),
                 }
 
                 # Apply labels to volume
@@ -892,16 +897,16 @@ class VolumeManager:
             )
 
             # Parse the results
-            usage_data = []
+            usage_data: list[dict[str, str]] = []
             for line in result.stdout.strip().split("\n"):
                 if not line:
                     continue
 
-                parts = line.strip().split()
-                if len(parts) >= 2:
-                    size, path = parts[0], parts[1]
-                    path_name = Path(path).name
-                    usage_data.append({"path": path_name, "size": size})
+                match line.split(maxsplit=1):
+                    case [size, path]:
+                        usage_data.append({"path": Path(path).name, "size": size})
+                    case _:  # not a usage line
+                        continue
 
             # Get total size
             total_size_info = self.get_volume_size(volume_name)

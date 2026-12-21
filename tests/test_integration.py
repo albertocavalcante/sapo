@@ -1,6 +1,5 @@
 """Integration tests for archive extraction."""
 
-import os
 import shutil
 from pathlib import Path
 
@@ -33,8 +32,8 @@ def test_extract_artifactory_archive(
 
         # Download and extract Artifactory
         archive_path = Path(
-            os.path.expanduser(f"~/.cache/sapo/artifactory-oss-{version}.tar.gz")
-        )
+            f"~/.cache/sapo/artifactory-oss-{version}.tar.gz"
+        ).expanduser()
         if not archive_path.exists():
             pytest.skip(f"Archive not found: {archive_path}")
 

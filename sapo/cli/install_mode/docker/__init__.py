@@ -7,13 +7,15 @@ generating the necessary docker-compose.yml and system.yaml files.
 import asyncio
 import secrets
 import string
+import traceback
 from pathlib import Path
 from typing import cast
 
 import typer
 from rich.console import Console
 
-from ..common import OperationStatus
+from sapo.cli.install_mode.common import OperationStatus
+
 from .config import DatabaseType, DockerConfig
 from .container import DockerContainerManager
 from .files import DockerFileManager
@@ -22,17 +24,17 @@ from .files import DockerFileManager
 from .volume import VolumeManager, VolumeType
 
 __all__ = [
-    "install_docker",
-    "install_docker_sync",
-    "DockerConfig",
     "DatabaseType",
-    "DockerFileManager",
+    "DockerConfig",
     "DockerContainerManager",
+    "DockerFileManager",
     "VolumeManager",
     "VolumeType",
     "generate_files",
-    "run_docker_compose",
     "generate_password",
+    "install_docker",
+    "install_docker_sync",
+    "run_docker_compose",
 ]
 
 
@@ -147,7 +149,7 @@ async def install_docker(
                 raise typer.Exit(0)  # Exit gracefully with code 0
 
         # Create volumes if using named volumes
-        volume_names = {}
+        volume_names: dict[str, str] = {}
         if use_named_volumes:
             console.print("[bold]Setting up Docker volumes for Artifactory...[/]")
 
@@ -208,7 +210,7 @@ async def install_docker(
                     version_suffix,
                     driver=volume_driver,
                     size_opts=cast(
-                        dict[VolumeType | str, dict[str, str]] | None,
+                        "dict[VolumeType | str, dict[str, str]] | None",
                         volume_opts,
                     ),
                 )
@@ -238,10 +240,10 @@ async def install_docker(
                     if not typer.confirm(
                         "Continue without using named volumes?", default=False
                     ):
-                        raise typer.Exit(1)
+                        raise typer.Exit(1) from e
                     use_named_volumes = False
                 else:
-                    raise typer.Exit(1)
+                    raise typer.Exit(1) from e
 
         # Create file manager and generate files
         file_manager = DockerFileManager(
@@ -354,14 +356,12 @@ async def install_docker(
             )
 
     except Exception as e:
-        console.print(f"[bold red]Error: {str(e)}[/]")
+        console.print(f"[bold red]Error: {e!s}[/]")
         if debug:
             # Print stack trace in debug mode
-            import traceback
-
             console.print("[bold red]Stack trace:[/]")
             console.print(traceback.format_exc())
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 # Synchronous entry point for CLI
@@ -425,8 +425,6 @@ def install_docker_sync(
 
         # Print traceback in debug mode
         if debug:
-            import traceback
-
             temp_console.print(traceback.format_exc())
         return OperationStatus.ERROR
 

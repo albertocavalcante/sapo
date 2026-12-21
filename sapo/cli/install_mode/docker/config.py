@@ -2,14 +2,14 @@
 
 import secrets
 import string
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, Field, model_validator
 
 
-class DatabaseType(str, Enum):
+class DatabaseType(StrEnum):
     """Database types supported by Artifactory."""
 
     POSTGRESQL = "postgresql"

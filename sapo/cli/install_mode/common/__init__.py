@@ -4,11 +4,12 @@ import shutil
 import subprocess  # nosec B404
 from enum import Enum, auto
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
+
 from sapo.cli.platform import Platform as Platform
 
 # Custom types
-PathLike = Union[str, Path]
+PathLike = str | Path
 ConfigDict = dict[str, Any]
 
 
@@ -47,7 +48,7 @@ def run_docker_command(
     check: bool = True,
     capture_output: bool = True,
     bypass_validation: bool = False,
-    **kwargs: Any,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Securely run Docker commands with proper validation.
 
@@ -61,7 +62,7 @@ def run_docker_command(
         check: Whether to raise exception on non-zero exit code
         capture_output: Whether to capture stdout/stderr
         bypass_validation: If True, allows non-Docker commands (for testing)
-        **kwargs: Additional arguments to pass to subprocess.run
+        cwd: Directory to run the command in
 
     Returns:
         subprocess.CompletedProcess: Command result
@@ -71,7 +72,7 @@ def run_docker_command(
         FileNotFoundError: If Docker executable is not found
         subprocess.CalledProcessError: If command fails and check=True
     """
-    if not cmd or not isinstance(cmd, list) or len(cmd) == 0:
+    if not cmd:
         raise ValueError("Command must be a non-empty list")
 
     if not bypass_validation:
@@ -85,18 +86,15 @@ def run_docker_command(
             raise FileNotFoundError(f"{cmd[0]} executable not found in PATH")
 
         # Replace the first element with the full path
-        secure_cmd = [docker_path] + cmd[1:]
+        secure_cmd = [docker_path, *cmd[1:]]
     else:
         # For testing purposes, use the command as-is
         secure_cmd = cmd
 
-    # Set secure defaults for subprocess.run
-    secure_kwargs: dict[str, Any] = {
-        "check": check,
-        "capture_output": capture_output,
-        "text": True,
-        "shell": False,  # Explicitly disable shell=True for security
-    }
-    secure_kwargs.update(kwargs)
-
-    return subprocess.run(secure_cmd, **secure_kwargs)  # nosec B603
+    return subprocess.run(  # noqa: S603  # nosec B603
+        secure_cmd,
+        check=check,
+        capture_output=capture_output,
+        text=True,
+        cwd=cwd,
+    )
