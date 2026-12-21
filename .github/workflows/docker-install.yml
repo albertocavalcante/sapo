@@ -1,0 +1,93 @@
+name: Docker install
+
+# Installs a real Artifactory the way a user does, which unit tests cannot cover:
+# the packaged templates, Compose, file ownership on Linux and Artifactory itself.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/docker-install.yml
+      - poetry.lock
+      - pyproject.toml
+      - sapo/cli/cli.py
+      - sapo/cli/install_mode/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install with ${{ matrix.storage }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - storage: directories
+            options: ""
+          - storage: named volumes
+            options: --use-volumes
+    env:
+      DESTINATION: ${{ github.workspace }}/my artifactory
+      OPTIONS: ${{ matrix.options }}
+      # The password of every new installation
+      ADMIN: admin:password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install sapo from its package
+        run: |
+          pipx run "poetry==2.1.1" build --format wheel
+          pipx install --python python3.13 dist/*.whl
+
+      - name: Install Artifactory
+        run: |
+          # shellcheck disable=SC2086 # OPTIONS holds separate words
+          sapo install --mode docker --yes --dest "$DESTINATION" $OPTIONS
+
+      - name: Store an artifact
+        run: |
+          curl --fail-with-body --silent --show-error --user "$ADMIN" \
+            --upload-file README.md \
+            http://localhost:8082/artifactory/example-repo-local/README.md
+
+      - name: Check that the settings are used
+        run: |
+          cd "$DESTINATION/docker"
+          stat --format '%a %n' .env | grep '^600 '
+          docker compose exec -T postgres \
+            psql --username artifactory --tuples-only --command 'show max_connections' | grep 300
+          docker compose exec -T artifactory sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null || true' \
+            | tr '\0' '\n' | grep --line-regexp -e '-Xmx2g'
+
+      - name: Install again on another port
+        run: |
+          # shellcheck disable=SC2086 # OPTIONS holds separate words
+          sapo install --mode docker --yes --dest "$DESTINATION" --port 8090 $OPTIONS
+
+      - name: Check that the artifact survived
+        run: |
+          curl --fail-with-body --silent --show-error --user "$ADMIN" \
+            http://localhost:8090/artifactory/example-repo-local/README.md | cmp - README.md
+
+      - name: Show the logs
+        if: failure()
+        run: |
+          cd "$DESTINATION/docker"
+          docker compose ps --all
+          docker compose logs --tail 200

@@ -26,10 +26,13 @@ from .artifactory import (
 )
 from .console import SapoConsole
 from .install_mode import InstallMode
-from .install_mode.docker import install_docker
-from .install_mode.docker.client import DockerError
+from .install_mode.docker import DockerConfig, DockerError, install_docker
 from .install_mode.docker.volume import VolumeManager, VolumeType
 from .release_notes import release_notes_help
+
+# The newest patch of its branch. Keep it free of known critical vulnerabilities:
+# https://docs.jfrog.com/release-info/docs/jfrog-security-advisories
+DEFAULT_VERSION = "7.111.22"
 
 console = Console()
 sapo_console = SapoConsole()
@@ -57,7 +60,7 @@ def _exit_on_error(message: str, debug: bool = False) -> Generator[None]:
         raise typer.Exit(1) from e
 
 
-def _drop_none[T](**options: T | None) -> dict[str, T]:
+def _given[T](options: dict[VolumeType, T | None]) -> dict[VolumeType, T]:
     """Keep only the options that were given."""
     return {name: value for name, value in options.items() if value is not None}
 
@@ -69,10 +72,19 @@ def _check_version(version: str) -> None:
         raise typer.BadParameter(str(e), param_hint="--version") from e
 
 
+def _check_sizes(sizes: dict[VolumeType, str], driver: str | None) -> None:
+    """Reject sizes that Docker would ignore."""
+    if sizes and driver in {None, "local"}:
+        raise typer.BadParameter(
+            "Docker's local driver does not limit the size of volumes. "
+            "Leave the sizes out, or choose a driver that supports them"
+        )
+
+
 @app.command()
 def install(
     version: str = typer.Option(
-        "7.111.9", "--version", "-v", help="Artifactory version to install"
+        DEFAULT_VERSION, "--version", "-v", help="Artifactory version to install"
     ),
     mode: InstallMode = typer.Option(
         InstallMode.LOCAL, "--mode", "-m", help="Installation mode"
@@ -91,7 +103,11 @@ def install(
         help="Destination directory (defaults to $HOME/dev/tools for local, $HOME/.jfrog/artifactory for docker)",
     ),
     port: int = typer.Option(
-        8082, "--port", help="External port for Docker installation"
+        8082,
+        "--port",
+        min=1,
+        max=65535,
+        help="External port (Docker mode only)",
     ),
     keep_archive: bool = typer.Option(
         False,
@@ -105,7 +121,7 @@ def install(
     start: bool = typer.Option(
         True,
         "--start/--no-start",
-        help="Start Artifactory after installation (Docker mode only)",
+        help="Start Artifactory, or only write its files (Docker mode only)",
     ),
     verbose: bool = typer.Option(False, "--verbose", help="Show verbose logs"),
     debug: bool = typer.Option(
@@ -123,25 +139,29 @@ def install(
         help="Docker volume driver to use for volumes (Docker mode only)",
     ),
     data_volume_size: str | None = typer.Option(
-        None, "--data-size", help="Size for data volume, e.g. '10G' (Docker mode only)"
+        None,
+        "--data-size",
+        help="Size for data volume, e.g. '10G'. Needs a --volume-driver with size support",
     ),
     logs_volume_size: str | None = typer.Option(
-        None, "--logs-size", help="Size for logs volume, e.g. '3G' (Docker mode only)"
+        None,
+        "--logs-size",
+        help="Size for logs volume, e.g. '3G'. Needs a --volume-driver with size support",
     ),
     backup_volume_size: str | None = typer.Option(
         None,
         "--backup-size",
-        help="Size for backup volume, e.g. '20G' (Docker mode only)",
+        help="Size for backup volume, e.g. '20G'. Needs a --volume-driver with size support",
     ),
     db_volume_size: str | None = typer.Option(
         None,
         "--db-size",
-        help="Size for database volume, e.g. '15G' (Docker mode only)",
+        help="Size for database volume, e.g. '15G'. Needs a --volume-driver with size support",
     ),
     etc_volume_size: str | None = typer.Option(
         None,
         "--etc-size",
-        help="Size for etc volume, e.g. '1G' (Docker mode only)",
+        help="Size for etc volume, e.g. '1G'. Needs a --volume-driver with size support",
     ),
     data_host_path: Path | None = typer.Option(
         None,
@@ -176,8 +196,8 @@ def install(
     and extracts it to the destination directory.
     For Docker installation, it generates docker-compose files and configuration.
     """
+    _check_version(version)
     if mode == InstallMode.LOCAL:
-        _check_version(version)
         with _exit_on_error("Installation failed", debug=debug):
             install_artifactory(
                 version=version,
@@ -189,34 +209,42 @@ def install(
             )
         return
 
-    volume_sizes = _drop_none(
-        data=data_volume_size,
-        logs=logs_volume_size,
-        backup=backup_volume_size,
-        postgresql=db_volume_size,
-        etc=etc_volume_size,
+    volume_sizes = _given(
+        {
+            VolumeType.DATA: data_volume_size,
+            VolumeType.LOGS: logs_volume_size,
+            VolumeType.BACKUP: backup_volume_size,
+            VolumeType.POSTGRESQL: db_volume_size,
+            VolumeType.ETC: etc_volume_size,
+        }
     )
-    host_paths = _drop_none(
-        data=data_host_path,
-        logs=logs_host_path,
-        backup=backup_host_path,
-        postgresql=db_host_path,
-        etc=etc_host_path,
+    host_paths = _given(
+        {
+            VolumeType.DATA: data_host_path,
+            VolumeType.LOGS: logs_host_path,
+            VolumeType.BACKUP: backup_host_path,
+            VolumeType.POSTGRESQL: db_host_path,
+            VolumeType.ETC: etc_host_path,
+        }
     )
     if not use_named_volumes and (volume_sizes or host_paths or volume_driver):
         raise typer.BadParameter("Volume options require --use-volumes")
+    _check_sizes(volume_sizes, volume_driver)
 
+    config = DockerConfig(
+        version=version,
+        port=port,
+        use_named_volumes=use_named_volumes,
+        volume_driver=volume_driver,
+        volume_sizes=volume_sizes,
+        host_paths=host_paths,
+        **({"data_dir": destination} if destination else {}),
+    )
     with _exit_on_error("Installation failed", debug=debug):
         install_docker(
-            version=version,
-            destination=destination,
-            port=port,
+            config,
             start=start,
             non_interactive=yes,
-            use_named_volumes=use_named_volumes,
-            volume_driver=volume_driver or "local",
-            volume_sizes=volume_sizes,
-            host_paths=host_paths,
         )
 
 
@@ -237,7 +265,7 @@ def releases(
 @app.command()
 def info(
     version: str = typer.Option(
-        "7.111.9", "--version", "-v", help="Artifactory version to check"
+        DEFAULT_VERSION, "--version", "-v", help="Artifactory version to check"
     ),
 ) -> None:
     """Show information about the script and available URLs.
@@ -289,30 +317,40 @@ def volume_create(
     driver: str | None = typer.Option(
         None, "--driver", "-d", help="Docker volume driver to use"
     ),
-    data_size: str = typer.Option("10G", "--data-size", help="Size for data volume"),
-    logs_size: str = typer.Option("3G", "--logs-size", help="Size for logs volume"),
-    backup_size: str = typer.Option(
-        "20G", "--backup-size", help="Size for backup volume"
+    data_size: str | None = typer.Option(
+        None, "--data-size", help="Size for data volume, e.g. '10G'"
     ),
-    db_size: str = typer.Option("15G", "--db-size", help="Size for database volume"),
+    logs_size: str | None = typer.Option(
+        None, "--logs-size", help="Size for logs volume, e.g. '3G'"
+    ),
+    backup_size: str | None = typer.Option(
+        None, "--backup-size", help="Size for backup volume, e.g. '20G'"
+    ),
+    db_size: str | None = typer.Option(
+        None, "--db-size", help="Size for database volume, e.g. '15G'"
+    ),
+    etc_size: str | None = typer.Option(
+        None, "--etc-size", help="Size for etc volume, e.g. '1G'"
+    ),
 ) -> None:
     """Create a new set of Docker volumes for Artifactory.
 
-    Creates a complete set of volumes (data, logs, backup, postgresql, etc)
-    with specified driver and sizes.
+    Creates a complete set of volumes (data, logs, backup, postgresql, etc).
+    Sizes need a volume driver that supports them.
     """
+    sizes = _given(
+        {
+            VolumeType.DATA: data_size,
+            VolumeType.LOGS: logs_size,
+            VolumeType.BACKUP: backup_size,
+            VolumeType.POSTGRESQL: db_size,
+            VolumeType.ETC: etc_size,
+        }
+    )
+    _check_sizes(sizes, driver)
     volume_manager = VolumeManager(console=console)
     with _exit_on_error("Error creating volumes"):
-        volumes = volume_manager.create_volume_set(
-            name,
-            driver=driver,
-            size_opts={
-                VolumeType.DATA: {"size": data_size},
-                VolumeType.LOGS: {"size": logs_size},
-                VolumeType.BACKUP: {"size": backup_size},
-                VolumeType.POSTGRESQL: {"size": db_size},
-            },
-        )
+        volumes = volume_manager.create_volume_set(name, driver=driver, sizes=sizes)
     console.print("[green]Successfully created Docker volumes[/]")
     console.print("\n[bold]Add this to your docker-compose.yml under 'volumes:'[/]")
     compose_volumes = volume_manager.generate_compose_volumes(volumes)

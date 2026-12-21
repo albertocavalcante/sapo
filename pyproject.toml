@@ -99,7 +99,4 @@ extend-immutable-calls = ["typer.Option", "typer.Argument", "pathlib.Path.home"]
 # Existing debt. Remove an entry when its file is refactored; do not add new ones.
 "sapo/cli/artifactory.py" = ["PLR0913"]
 "sapo/cli/cli.py" = ["PLR0913"]
-"sapo/cli/install_mode/common/*.py" = ["BLE001"]
-"sapo/cli/install_mode/docker/__init__.py" = ["PLR0913"]
-"sapo/cli/install_mode/docker/files.py" = ["BLE001"]
 "sapo/cli/install_mode/docker/volume.py" = ["PLR0913"]

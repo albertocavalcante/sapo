@@ -16,6 +16,7 @@ class FakeDocker(DockerClient):
     def __init__(self, root: Path) -> None:
         self.root = root
         self.labels: dict[str, dict[str, str] | None] = {}
+        self.options: dict[str, dict[str, str]] = {}
         self.calls: list[tuple[str, ...]] = []
         self.skip_scripts = False
         self.failures: dict[str, str] = {}
@@ -65,10 +66,9 @@ class FakeDocker(DockerClient):
             case "create", [name, *options]:
                 if name not in self.labels:
                     self.add_volume(name)
-                    self.labels[name] = dict(
-                        value.split("=", 1)
-                        for flag, value in pairwise(options)
-                        if flag == "--label"
+                    self.labels[name], self.options[name] = (
+                        dict(v.split("=", 1) for f, v in pairwise(options) if f == flag)
+                        for flag in ("--label", "--opt")
                     )
                 return name
             case "rm", [*_, name]:
@@ -87,10 +87,14 @@ class FakeDocker(DockerClient):
             "Driver": "local",
             "Mountpoint": f"/var/lib/docker/volumes/{name}/_data",
             "Labels": self.labels[name],
+            "Options": self.options.get(name),
             "Scope": "local",
         }
 
     def _run_container(self, args: list[str]) -> str:
+        assert args[0] in {"-v", "--user"}
+        if args[0] == "--user":
+            args = args[2:]
         mounts: dict[str, str] = {}
         while args[0] == "-v":
             source, target = args[1].rsplit(":", 1)

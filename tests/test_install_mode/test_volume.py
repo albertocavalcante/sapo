@@ -107,7 +107,7 @@ class TestCreateSet:
         expected: list[str],
     ) -> None:
         """The local driver does not support sizes."""
-        manager.create_volume_set("x", driver, size_opts={"etc": {"size": "9G"}})
+        manager.create_volume_set("x", driver, sizes={VolumeType.ETC: "9G"})
 
         assert options(docker, "--opt") == expected
 

@@ -1,0 +1,72 @@
+# Written by sapo and replaced by the next `sapo install`.
+# Settings and passwords are in .env. Put any other change in
+# docker-compose.override.yml, which Docker Compose reads as well.
+name: {{ project }}
+
+services:
+  artifactory:
+    image: releases-docker.jfrog.io/jfrog/artifactory-oss:${ARTIFACTORY_VERSION:?}
+    environment:
+      JF_SHARED_SECURITY_JOINKEY: ${JF_SHARED_SECURITY_JOINKEY:?}
+      JF_SHARED_EXTRAJAVAOPTS: ${JF_SHARED_EXTRAJAVAOPTS?}
+      JF_SHARED_NODE_ID: artifactory
+      JF_SHARED_DATABASE_TYPE: postgresql
+      JF_SHARED_DATABASE_DRIVER: org.postgresql.Driver
+      JF_SHARED_DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:?}
+      JF_SHARED_DATABASE_USERNAME: ${POSTGRES_USER:?}
+      JF_SHARED_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?}
+    ports:
+      - "${ARTIFACTORY_PORT:?}:8082"
+    volumes:
+{% for source, target in mounts.items() %}
+      - {{ source }}:{{ target }}
+{% endfor %}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8082/artifactory/api/system/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The first start can take minutes. Failed checks do not count until then,
+      # and one successful check ends the wait early.
+      start_period: 300s
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 32000
+        hard: 40000
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "10"
+    security_opt: &security
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:15
+    command: postgres -c max_connections=${POSTGRES_MAX_CONNECTIONS:?}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+    volumes:
+      - {{ database }}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *logging
+    security_opt: *security
+
+volumes:
+{% for name in volumes %}
+  {{ name }}:
+    external: true
+{% endfor %}
