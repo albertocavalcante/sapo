@@ -1,6 +1,7 @@
 """An in-process stand-in for Docker whose volumes are directories."""
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Collection
@@ -9,6 +10,13 @@ from pathlib import Path
 from typing import override
 
 from sapo.cli.install_mode.docker.client import DockerClient, DockerError
+
+
+def _for_shell(path: Path) -> str:
+    """Spell a path the way the shell of Git for Windows does, such as `/c/x`."""
+    if os.name != "nt":
+        return str(path)
+    return f"/{path.drive[0].lower()}{path.as_posix().removeprefix(path.drive)}"
 
 
 class FakeDocker(DockerClient):
@@ -127,22 +135,22 @@ class FakeDocker(DockerClient):
         assert args[0] in {"-v", "--user"}
         if args[0] == "--user":
             args = args[2:]
-        mounts: dict[str, str] = {}
+        mounts: dict[str, Path] = {}
         while args[0] == "-v":
             source, target = args[1].rsplit(":", 1)
             # Like Docker, treat anything but an absolute path as a volume name
-            is_path = source.startswith("/")
-            mounts[target] = source if is_path else str(self.add_volume(source))
+            path = Path(source) if Path(source).is_absolute() else None
+            mounts[target] = path or self.add_volume(source)
             args = args[2:]
         assert args[0] == "alpine"
         if self.skip_scripts:
             return ""
         if args[1] == "du":
             [host] = mounts.values()
-            total = sum(p.stat().st_size for p in Path(host).rglob("*") if p.is_file())
+            total = sum(p.stat().st_size for p in host.rglob("*") if p.is_file())
             return f"{total}\t/volume\n"
         command = [
-            re.sub("|".join(mounts), lambda m: mounts[m.group()], arg)
+            re.sub("|".join(mounts), lambda m: _for_shell(mounts[m.group()]), arg)
             for arg in args[1:]
         ]
         result = subprocess.run(  # noqa: S603 - fixed scripts on temporary directories

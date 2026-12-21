@@ -18,6 +18,8 @@ from tests.fake_docker import FakeDocker
 
 LABEL = "com.jfrog.artifactory"
 
+needs_modes = pytest.mark.skipif(os.name == "nt", reason="Windows has no file modes")
+
 
 @pytest.fixture
 def manager(docker: FakeDocker) -> VolumeManager:
@@ -250,6 +252,7 @@ class TestBackupAndRestore:
 
         assert docker.files("prod") == {"db": "precious"}
 
+    @needs_modes
     def test_restore_keeps_the_mode_of_the_volume(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:
@@ -261,6 +264,7 @@ class TestBackupAndRestore:
 
         assert target.stat().st_mode & 0o777 == 0o700
 
+    @needs_modes
     def test_restore_of_a_handmade_archive_keeps_the_mode(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:

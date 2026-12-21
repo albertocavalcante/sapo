@@ -1,5 +1,6 @@
 """Tests for the Docker installation, from the command line to Docker."""
 
+import os
 import shutil
 from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
@@ -164,7 +165,7 @@ def test_brackets_in_the_path(tmp_path: Path) -> None:
     code, output = install(tmp_path / "x[old][", "--no-start")
 
     assert code == 0
-    assert "x[old][/docker" in output.replace(" ", "")
+    assert f"x[old][{os.sep}docker" in output.replace(" ", "")
 
 
 def test_volume_failure(docker: FakeDocker, tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 """Tests for the Docker client, using a real executable named `docker`."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ from sapo.cli.install_mode.docker.client import DockerClient, DockerError
 
 def install_docker(path: Path, script: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Put a shell script called `docker` first on PATH."""
+    if os.name == "nt":
+        pytest.skip("Windows cannot run a shell script as a program")
     executable = path / "docker"
     executable.write_text(f"#!/bin/sh\n{script}\n")
     executable.chmod(0o755)

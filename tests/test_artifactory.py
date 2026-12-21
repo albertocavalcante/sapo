@@ -359,14 +359,17 @@ def test_second_signal_does_not_stop_the_cleanup(
 ) -> None:
     server.on_archive = lambda: signal.raise_signal(signal.SIGTERM)
     cleanup = tempfile.TemporaryDirectory.cleanup
+    finished: list[str] = []
 
     def interrupted_cleanup(self: tempfile.TemporaryDirectory[str]) -> None:
         signal.raise_signal(signal.SIGTERM)
         cleanup(self)
+        finished.append(self.name)
 
     monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", interrupted_cleanup)
     with pytest.raises(KeyboardInterrupt):
         install(tmp_path / "dest")
+    assert len(finished) == 1
     assert list((tmp_path / "dest").iterdir()) == []
 
 
