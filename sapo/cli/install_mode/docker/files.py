@@ -1,6 +1,7 @@
 """File generation and management for Docker installation."""
 
 import platform
+import shlex
 import shutil
 from enum import StrEnum
 from pathlib import Path
@@ -112,7 +113,7 @@ class DockerFileManager:
                 )
             except Exception as e:
                 self.console.print(
-                    f"[yellow]Warning: Could not set PostgreSQL directory permissions: {e}[/]"
+                    f"[yellow]Warning: Could not set PostgreSQL directory permissions: {escape(str(e))}[/]"
                 )
 
         return directories
@@ -261,7 +262,7 @@ class DockerFileManager:
                 )
             except Exception as e:
                 self.console.print(
-                    f"[bold red]Error: Could not remove system.yaml directory: {e}[/]"
+                    f"[bold red]Error: Could not remove system.yaml directory: {escape(str(e))}[/]"
                 )
                 return FileOperationResult(
                     status=OperationStatus.ERROR,
@@ -320,16 +321,18 @@ class DockerFileManager:
                 "[green]Successfully set permissions on Artifactory directories[/]"
             )
         elif status == OperationStatus.WARNING:
-            self.console.print(f"[yellow]Warning: {message}[/]")
+            self.console.print(f"[yellow]Warning: {escape(message or '')}[/]")
         elif status == OperationStatus.ERROR:
-            self.console.print(f"[bold red]Error setting permissions: {message}[/]")
+            self.console.print(
+                f"[bold red]Error setting permissions: {escape(message or '')}[/]"
+            )
             self.console.print("[yellow]You may need to manually set permissions:[/]")
             self.console.print(
-                f"[yellow]sudo chown -R 1030:1030 {self.config.data_dir}[/]"
+                f"[yellow]sudo chown -R 1030:1030 {escape(shlex.quote(str(self.config.data_dir)))}[/]"
             )
             if platform.system() == "Darwin":  # macOS
                 self.console.print(
-                    f"[yellow]sudo chmod -R 777 {self.config.data_dir}[/]"
+                    f"[yellow]sudo chmod -R 777 {escape(shlex.quote(str(self.config.data_dir)))}[/]"
                 )
         else:
             self.console.print(

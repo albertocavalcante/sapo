@@ -1,11 +1,13 @@
 """System utilities for handling platform-specific operations."""
 
 import platform
+import shlex
 import shutil
 from enum import StrEnum
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 
 from . import OperationStatus
 
@@ -48,7 +50,7 @@ def check_disk_space(path: Path) -> tuple[float, float, float]:
 
         return (free_gb, total_gb, percentage_free)
     except Exception as e:
-        console.print(f"[yellow]Error getting disk space: {e}[/]")
+        console.print(f"[yellow]Error getting disk space: {escape(str(e))}[/]")
         return (0.0, 0.0, 0.0)
 
 
@@ -81,17 +83,17 @@ def set_directory_permissions(
     try:
         # Generate instructions for manual permission setting
         instructions: list[str] = []
-        instructions.append(f"chown -R {owner} {directory}")
+        instructions.append(f"chown -R {owner} {shlex.quote(str(directory))}")
 
         if platform_type == Platform.DARWIN:
-            instructions.append(f"chmod -R 777 {directory}")
+            instructions.append(f"chmod -R 777 {shlex.quote(str(directory))}")
 
         # Print instructions
         console.print(
             "[yellow]Please run the following commands with sudo to set proper permissions:[/]"
         )
         for cmd in instructions:
-            console.print(f"[yellow]sudo {cmd}[/]")
+            console.print(f"[yellow]sudo {escape(cmd)}[/]")
 
         return (
             OperationStatus.SKIPPED,

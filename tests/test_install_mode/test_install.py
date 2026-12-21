@@ -1,5 +1,6 @@
 """Tests for the Docker installation, from the command line to Docker."""
 
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 from sapo.cli.cli import app
 from sapo.cli.install_mode.common import OperationStatus
 from sapo.cli.install_mode.common.file_utils import FileOperationResult
+from sapo.cli.install_mode.common.system_utils import set_directory_permissions
 from sapo.cli.install_mode.docker import DockerFileManager, install_docker
 from tests.fake_docker import FakeDocker
 
@@ -161,6 +163,20 @@ class TestInstall:
 
         assert code == 0
         assert "x[old][/docker" in output.replace(" ", "")
+
+    @pytest.mark.usefixtures("docker")
+    @pytest.mark.skipif(platform.system() == "Windows", reason="No chown")
+    def test_sudo_commands_name_the_right_directory(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """People run these as root, so the path must be exact and quoted."""
+        path = tmp_path / "x[old] y[/z]"
+
+        path.mkdir(parents=True)
+        set_directory_permissions(path, "1:1")
+
+        output = capsys.readouterr().out.replace("\n", "")
+        assert f"sudo chown -R 1:1 '{path}'" in output
 
     def test_volume_options(self, docker: FakeDocker, tmp_path: Path) -> None:
         """Sizes and host paths reach Docker."""

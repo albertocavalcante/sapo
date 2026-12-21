@@ -5,6 +5,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from . import OperationStatus
 
@@ -50,7 +51,7 @@ def safe_write_file(
         if path.is_dir():
             if non_interactive:
                 console.print(
-                    f"[bold red]Error:[/] Cannot write to {path} - it's a directory"
+                    f"[bold red]Error:[/] Cannot write to {escape(str(path))} - it's a directory"
                 )
                 return FileOperationResult(
                     OperationStatus.ERROR, path, "Path exists as a directory"
@@ -64,10 +65,10 @@ def safe_write_file(
             if should_remove:
                 try:
                     shutil.rmtree(path)
-                    console.print(f"[yellow]Removed directory {path}[/]")
+                    console.print(f"[yellow]Removed directory {escape(str(path))}[/]")
                 except Exception as e:
                     console.print(
-                        f"[bold red]Error:[/] Failed to remove directory {path}: {e}"
+                        f"[bold red]Error:[/] Failed to remove directory {escape(str(path))}: {escape(str(e))}"
                     )
                     return FileOperationResult(
                         OperationStatus.ERROR,
@@ -105,7 +106,9 @@ def safe_write_file(
         path.write_text(content, encoding="utf-8")
         return FileOperationResult(OperationStatus.SUCCESS, path)
     except Exception as e:
-        console.print(f"[bold red]Error:[/] Failed to write to {path}: {e}")
+        console.print(
+            f"[bold red]Error:[/] Failed to write to {escape(str(path))}: {escape(str(e))}"
+        )
         return FileOperationResult(
             OperationStatus.ERROR, path, f"Failed to write file: {e!s}"
         )
