@@ -39,7 +39,7 @@ set -e
 new=/target/.sapo-restore
 rm -rf "$new"
 mkdir "$new"
-tar -cf - --no-recursion -C /target . | tar -xf - -C "$new"
+tar -cf - --no-recursion -C /target . | tar -xpf - -C "$new"
 tar {flags} "/backup/$1" -C "$new" || {{ rm -rf "$new"; exit 1; }}
 rm -rf "$new/.sapo-restore"
 trap 'echo "Stopped while replacing the data. Restore the backup again." >&2' EXIT
@@ -306,7 +306,7 @@ class VolumeManager:
         gzip = "z" if backup_file.suffix in {".gz", ".tgz"} else ""
         with self.console.status(f"Restoring to {volume_name}..."):
             self._run_script(
-                RESTORE_SCRIPT.format(flags=f"-x{gzip}f"),
+                RESTORE_SCRIPT.format(flags=f"-x{gzip}pf"),
                 backup_file.name,
                 mounts={volume_name: "/target", str(backup_file.parent): "/backup"},
             )
