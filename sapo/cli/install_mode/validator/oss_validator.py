@@ -1,10 +1,23 @@
 """Validator for Artifactory OSS configuration."""
 
+import re
 from typing import Any, ClassVar, override
 
 from .base import BaseValidator, ValidationResult
 
 JOIN_KEY_PARTS = 3  # prefix.algorithm.value
+HEX_JOIN_KEY = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{64}")
+
+
+def _type_message(
+    key_path: str, expected: type | tuple[type, ...], value: object
+) -> str:
+    """Describe a value whose type is not the expected one."""
+    names = expected if isinstance(expected, tuple) else (expected,)
+    return (
+        f"Key '{key_path}' must be of type "
+        f"{' or '.join(t.__name__ for t in names)}, got {type(value).__name__}"
+    )
 
 
 class ArtifactoryOSSValidator(BaseValidator):
@@ -23,7 +36,7 @@ class ArtifactoryOSSValidator(BaseValidator):
     }
 
     # Required keys with their expected types
-    REQUIRED_KEYS: ClassVar[dict[str, type[Any] | tuple[type[Any], ...]]] = {
+    REQUIRED_KEYS: ClassVar[dict[str, type | tuple[type, ...]]] = {
         "configVersion": (int, float),
         "shared.security.joinKey": str,
         "shared.node.id": str,
@@ -31,7 +44,7 @@ class ArtifactoryOSSValidator(BaseValidator):
     }
 
     # Optional but recommended keys
-    RECOMMENDED_KEYS: ClassVar[dict[str, type[Any] | tuple[type[Any], ...]]] = {
+    RECOMMENDED_KEYS: ClassVar[dict[str, type | tuple[type, ...]]] = {
         "shared.node.ip": str,
         "shared.node.haEnabled": bool,
         "shared.database.driver": str,
@@ -89,33 +102,31 @@ class ArtifactoryOSSValidator(BaseValidator):
     def _check_required_keys(
         self, config: dict[str, Any], result: ValidationResult
     ) -> None:
-        """Check that all required keys are present."""
-        for key_path, expected_types in self.REQUIRED_KEYS.items():
+        """Check that all required keys are present, set and of the right type."""
+        for key_path, expected in self.REQUIRED_KEYS.items():
             if not self._key_exists(config, key_path):
                 result.add_error(f"Required key '{key_path}' is missing")
-            else:
-                # Validate type
-                value = self._get_value(config, key_path)
-                if value is not None and not isinstance(value, expected_types):
-                    if isinstance(expected_types, tuple):
-                        type_names = " or ".join(t.__name__ for t in expected_types)
-                    else:
-                        type_names = expected_types.__name__
-                    result.add_error(
-                        f"Key '{key_path}' must be of type {type_names}, "
-                        f"got {type(value).__name__}"
-                    )
+                continue
+            value = self._get_value(config, key_path)
+            if value is None:
+                result.add_error(f"Required key '{key_path}' must not be empty")
+            elif not isinstance(value, expected):
+                result.add_error(_type_message(key_path, expected, value))
 
     def _check_recommended_keys(
         self, config: dict[str, Any], result: ValidationResult
     ) -> None:
-        """Check for recommended keys and add warnings if missing."""
-        for key_path in self.RECOMMENDED_KEYS:
+        """Warn about recommended keys that are missing or of the wrong type."""
+        for key_path, expected in self.RECOMMENDED_KEYS.items():
             if not self._key_exists(config, key_path):
                 result.add_warning(
                     f"Recommended key '{key_path}' is missing. "
                     "This may affect functionality."
                 )
+                continue
+            value = self._get_value(config, key_path)
+            if value is not None and not isinstance(value, expected):
+                result.add_warning(_type_message(key_path, expected, value))
 
     def _validate_values(
         self, config: dict[str, Any], result: ValidationResult
@@ -131,7 +142,7 @@ class ArtifactoryOSSValidator(BaseValidator):
 
         # Validate database type
         db_type = self._get_value(config, "shared.database.type")
-        if db_type and db_type not in ["postgresql", "derby"]:
+        if isinstance(db_type, str) and db_type not in ["postgresql", "derby"]:
             result.add_error(
                 f"Database type '{db_type}' is not supported. "
                 "Use 'postgresql' or 'derby'."
@@ -139,10 +150,11 @@ class ArtifactoryOSSValidator(BaseValidator):
 
         # Validate joinKey format
         join_key = self._get_value(config, "shared.security.joinKey")
-        if join_key and not self._is_valid_join_key(join_key):
+        if isinstance(join_key, str) and not self._is_valid_join_key(join_key):
             result.add_error(
-                "Invalid joinKey format. It should be an encrypted string "
-                "in the format: 'prefix.algorithm.encryptedValue'"
+                "Invalid joinKey format. It should be a 32 or 64 character hex "
+                "string, or an encrypted string in the format: "
+                "'prefix.algorithm.encryptedValue'"
             )
 
         # Check for PostgreSQL-specific requirements
@@ -158,10 +170,11 @@ class ArtifactoryOSSValidator(BaseValidator):
                     result.add_error(f"PostgreSQL requires '{key}' to be configured")
 
     def _is_valid_join_key(self, join_key: object) -> bool:
-        """Check if join key has valid format."""
+        """Check for a plain hex key (as sapo generates) or an encrypted one."""
         if not isinstance(join_key, str):
             return False
-
-        # Join key should have format: prefix.algorithm.encryptedValue
+        if HEX_JOIN_KEY.fullmatch(join_key):
+            return True
+        # Encrypted: prefix.algorithm.encryptedValue
         parts = join_key.split(".")
-        return len(parts) >= JOIN_KEY_PARTS and all(part for part in parts)
+        return len(parts) >= JOIN_KEY_PARTS and all(parts)
