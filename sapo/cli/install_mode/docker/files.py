@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 
 from sapo.cli.install_mode.common import OperationStatus
 from sapo.cli.install_mode.common.directory_utils import create_artifactory_structure
@@ -54,7 +55,9 @@ class DockerFileManager:
         self.create_directories()
 
         # Generate files
-        self.console.print(f"[bold]Generating files in {self.config.output_dir}...[/]")
+        self.console.print(
+            f"[bold]Generating files in {escape(str(self.config.output_dir))}...[/]"
+        )
 
         results: dict[FileType, FileOperationResult] = {}
         results[FileType.ENV] = self._generate_env_file(non_interactive)
@@ -178,6 +181,7 @@ class DockerFileManager:
             "use_postgres": self.config.use_postgres,
             "joinkey": self.config.joinkey,
             "use_named_volumes": self.use_named_volumes,
+            "volume_names": list(self.volume_names.values()),
             "system_yaml_exists": system_yaml_exists,
         }
 

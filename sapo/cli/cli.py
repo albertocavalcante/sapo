@@ -26,7 +26,7 @@ from .artifactory import (
 )
 from .console import SapoConsole
 from .install_mode import InstallMode
-from .install_mode.docker import install_docker_sync
+from .install_mode.docker import install_docker
 from .install_mode.docker.client import DockerError
 from .install_mode.docker.volume import VolumeManager, VolumeType
 from .release_notes import display_release_notes
@@ -44,7 +44,22 @@ app = typer.Typer(
 volume_app = typer.Typer(help="Manage Docker volumes for Artifactory")
 app.add_typer(volume_app, name="volume")
 
-# Install subcommand group removed - using unified install command
+
+@contextmanager
+def _exit_on_error(message: str, debug: bool = False) -> Generator[None]:
+    """Turn an expected failure into one error message and exit code 1."""
+    try:
+        yield
+    except (DockerError, OSError) as e:
+        if debug:
+            console.print_exception()
+        console.print(f"[bold red]{message}:[/] {escape(str(e))}")
+        raise typer.Exit(1) from e
+
+
+def _drop_none[T](**options: T | None) -> dict[str, T]:
+    """Keep only the options that were given."""
+    return {name: value for name, value in options.items() if value is not None}
 
 
 @app.command()
@@ -81,11 +96,13 @@ def install(
         False, "--yes", "-y", help="Non-interactive mode, skip confirmation prompts"
     ),
     start: bool = typer.Option(
-        False, "--start", help="Start Artifactory after installation (Docker mode only)"
+        True,
+        "--start/--no-start",
+        help="Start Artifactory after installation (Docker mode only)",
     ),
     verbose: bool = typer.Option(False, "--verbose", help="Show verbose logs"),
     debug: bool = typer.Option(
-        False, "--debug", help="Show detailed debug information including Docker output"
+        False, "--debug", help="Show a stack trace when the installation fails"
     ),
     # Volume management options for Docker mode
     use_named_volumes: bool = typer.Option(
@@ -152,91 +169,7 @@ def install(
     and extracts it to the destination directory.
     For Docker installation, it generates docker-compose files and configuration.
     """
-    # Docker mode installation
-    if mode == InstallMode.DOCKER:
-        # For Docker mode, default start to True if not explicitly set to False
-        if not start:
-            start = True
-
-        # Handle volume options for Docker mode
-        if use_named_volumes:
-            console.print("[bold]Using named Docker volumes for Artifactory[/]")
-
-            # Collect volume sizes if specified
-            volume_sizes: dict[str, str] = {}
-            if data_volume_size:
-                volume_sizes["data"] = data_volume_size
-            if logs_volume_size:
-                volume_sizes["logs"] = logs_volume_size
-            if backup_volume_size:
-                volume_sizes["backup"] = backup_volume_size
-            if db_volume_size:
-                volume_sizes["postgresql"] = db_volume_size
-            if etc_volume_size:
-                volume_sizes["etc"] = etc_volume_size
-
-            # Collect host paths for volumes if specified
-            host_paths: dict[str, Path] = {}
-            if data_host_path:
-                host_paths["data"] = data_host_path
-            if logs_host_path:
-                host_paths["logs"] = logs_host_path
-            if backup_host_path:
-                host_paths["backup"] = backup_host_path
-            if db_host_path:
-                host_paths["postgresql"] = db_host_path
-            if etc_host_path:
-                host_paths["etc"] = etc_host_path
-
-            # Check if we're using host paths
-            using_host_paths = any(
-                [
-                    data_host_path,
-                    logs_host_path,
-                    backup_host_path,
-                    db_host_path,
-                    etc_host_path,
-                ]
-            )
-
-            # Give warning if mixing named volumes with host paths
-            if using_host_paths:
-                console.print(
-                    "[bold yellow]Notice:[/] Using host paths with named volumes"
-                )
-                console.print(
-                    "This will create named volumes bound to specific directories on your host"
-                )
-
-            # Now pass these to install_docker_sync directly
-            install_docker_sync(
-                version=version,
-                platform=platform,
-                destination=destination,
-                port=port,
-                start=start,
-                non_interactive=yes,
-                verbose=verbose,
-                debug=debug,
-                use_named_volumes=True,
-                volume_driver=volume_driver or "local",
-                volume_sizes=volume_sizes,
-                host_paths=host_paths if using_host_paths else None,
-            )
-        else:
-            # Standard installation without named volumes
-            install_docker_sync(
-                version=version,
-                platform=platform,
-                destination=destination,
-                port=port,
-                start=start,
-                non_interactive=yes,
-                verbose=verbose,
-                debug=debug,
-            )
-    # Default to local installation if no mode specified
-    else:
+    if mode != InstallMode.DOCKER:
         install_artifactory(
             version=version,
             platform=platform,
@@ -244,6 +177,37 @@ def install(
             keep_archive=keep_archive,
             non_interactive=yes,
             verbose=verbose,
+        )
+        return
+
+    volume_sizes = _drop_none(
+        data=data_volume_size,
+        logs=logs_volume_size,
+        backup=backup_volume_size,
+        postgresql=db_volume_size,
+        etc=etc_volume_size,
+    )
+    host_paths = _drop_none(
+        data=data_host_path,
+        logs=logs_host_path,
+        backup=backup_host_path,
+        postgresql=db_host_path,
+        etc=etc_host_path,
+    )
+    if not use_named_volumes and (volume_sizes or host_paths or volume_driver):
+        raise typer.BadParameter("Volume options require --use-volumes")
+
+    with _exit_on_error("Installation failed", debug=debug):
+        install_docker(
+            version=version,
+            destination=destination,
+            port=port,
+            start=start,
+            non_interactive=yes,
+            use_named_volumes=use_named_volumes,
+            volume_driver=volume_driver or "local",
+            volume_sizes=volume_sizes,
+            host_paths=host_paths,
         )
 
 
@@ -294,16 +258,6 @@ def release_notes(
 # Volume management commands
 
 
-@contextmanager
-def _exit_on_docker_error(message: str) -> Generator[None]:
-    """Turn a Docker failure into one error message and exit code 1."""
-    try:
-        yield
-    except DockerError as e:
-        console.print(f"[bold red]{message}:[/] {escape(str(e))}")
-        raise typer.Exit(1) from e
-
-
 def _confirm_or_exit(question: str) -> None:
     """Exit cleanly unless the user agrees."""
     if not typer.confirm(question, default=False):
@@ -314,7 +268,7 @@ def _confirm_or_exit(question: str) -> None:
 @volume_app.command(name="list")
 def volume_list() -> None:
     """List all Docker volumes used by Artifactory."""
-    with _exit_on_docker_error("Failed to list volumes"):
+    with _exit_on_error("Failed to list volumes"):
         VolumeManager(console=console).display_volumes()
 
 
@@ -337,7 +291,7 @@ def volume_create(
     with specified driver and sizes.
     """
     volume_manager = VolumeManager(console=console)
-    with _exit_on_docker_error("Error creating volumes"):
+    with _exit_on_error("Error creating volumes"):
         volumes = volume_manager.create_volume_set(
             name,
             driver=driver,
@@ -353,7 +307,7 @@ def volume_create(
     compose_volumes = volume_manager.generate_compose_volumes(volumes)
     console.print(yaml.dump(compose_volumes, default_flow_style=False))
 
-    with _exit_on_docker_error("Volumes were created, but could not be listed"):
+    with _exit_on_error("Volumes were created, but could not be listed"):
         volume_manager.display_volumes()
 
 
@@ -372,7 +326,7 @@ def volume_delete(
         _confirm_or_exit(
             f"Are you sure you want to delete volume {name}? This action cannot be undone."
         )
-    with _exit_on_docker_error(f"Failed to delete volume {name}"):
+    with _exit_on_error(f"Failed to delete volume {name}"):
         VolumeManager(console=console).delete_volume(name, force=force)
 
 
@@ -389,7 +343,7 @@ def volume_backup(
     ),
 ) -> None:
     """Backup an Artifactory Docker volume to a tar file."""
-    with _exit_on_docker_error(f"Failed to backup volume {volume_name}"):
+    with _exit_on_error(f"Failed to backup volume {volume_name}"):
         VolumeManager(console=console).backup_volume(volume_name, output_dir)
 
 
@@ -417,7 +371,7 @@ def volume_restore(
         raise typer.Exit(1)
 
     volume_manager = VolumeManager(console=console)
-    with _exit_on_docker_error("Failed to restore volume"):
+    with _exit_on_error("Failed to restore volume"):
         if volume_name:
             _confirm_or_exit(
                 f"Restoring to volume {volume_name} will overwrite all existing data. Continue?"
@@ -444,7 +398,7 @@ def volume_migrate(
     _confirm_or_exit(
         f"Migrating to volume {target} will overwrite all existing data. Continue?"
     )
-    with _exit_on_docker_error("Failed to migrate data"):
+    with _exit_on_error("Failed to migrate data"):
         VolumeManager(console=console).migrate_data(source, target, temp_dir)
     console.print(f"[green]Successfully migrated data from {source} to {target}[/]")
 
@@ -468,7 +422,7 @@ def import_path(
     driver: str = typer.Option("local", "--driver", "-d", help="Docker volume driver"),
 ) -> None:
     """Import data from a host path into a Docker volume."""
-    with _exit_on_docker_error("Failed to import data"):
+    with _exit_on_error("Failed to import data"):
         VolumeManager(console=console).import_directory(
             source_path, volume_type, name_suffix, driver
         )
@@ -479,5 +433,5 @@ def analyze(
     name: str = typer.Option(..., "--name", "-n", help="Name of the volume to analyze"),
 ) -> None:
     """Analyze data usage in a Docker volume."""
-    with _exit_on_docker_error("Analysis failed"):
+    with _exit_on_error("Analysis failed"):
         VolumeManager(console=console).analyze_data_usage(name)

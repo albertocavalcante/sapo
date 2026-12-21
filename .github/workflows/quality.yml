@@ -43,4 +43,4 @@ jobs:
       - run: poetry run ruff format --check .
       - run: poetry run basedpyright
       - run: poetry run ty check
-      - run: poetry run pytest --cov-fail-under=65
+      - run: poetry run pytest --cov-fail-under=90

@@ -1,9 +1,5 @@
 """Tests for Docker installation mode."""
 
-import asyncio
-import os
-import shutil
-import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,7 +8,6 @@ from unittest import mock
 import jinja2
 import pytest
 
-from sapo.cli.install_mode.docker import run_docker_compose
 from sapo.cli.install_mode.docker.config import DatabaseType, DockerConfig
 from sapo.cli.install_mode.templates import render_template_from_file
 
@@ -162,126 +157,3 @@ class TestDockerTemplates:
         # Validate context
         assert context["use_postgres"] is True
         assert context["joinkey"] == docker_config.joinkey
-
-
-@pytest.mark.asyncio
-@mock.patch("asyncio.sleep")
-@mock.patch("subprocess.Popen")
-@mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
-@mock.patch("subprocess.run")
-async def test_run_docker_compose(
-    mock_run: mock.MagicMock,
-    mock_popen: mock.MagicMock,
-    mock_sleep: mock.MagicMock,
-    temp_data_dir: Path,
-) -> None:
-    """Test running docker compose."""
-    # Configure mock for docker --version
-    version_check = mock.MagicMock()
-    version_check.returncode = 0
-    mock_run.return_value = version_check
-
-    # Create a DockerContainerManager and mock its wait_for_health method
-    with mock.patch(
-        "sapo.cli.install_mode.docker.DockerContainerManager"
-    ) as mock_manager_cls:
-        # Setup manager instance with mocked methods
-        mock_manager = mock.MagicMock()
-        mock_manager.wait_for_health = mock.AsyncMock(return_value=True)
-        mock_manager_cls.return_value = mock_manager
-
-    # Configure mock for docker compose up
-    process_mock = mock.MagicMock()
-    process_mock.stdout.readline.side_effect = ["Starting containers...", ""]
-    process_mock.poll.return_value = 0
-    mock_popen.return_value = process_mock
-
-    # Mock the asyncio.sleep function to immediately return
-    future = asyncio.Future()
-    future.set_result(None)
-    mock_sleep.return_value = future
-
-    # Call the function
-    with mock.patch(
-        "sapo.cli.install_mode.docker.container.DockerContainerManager.wait_for_health",
-        mock.AsyncMock(return_value=True),
-    ):
-        result = await run_docker_compose(temp_data_dir, debug=True)
-
-    # Check the result
-    assert result is True
-
-    # Check that docker and docker compose commands were called
-    assert mock_popen.call_count == 1
-
-    # Check command arguments
-    docker_compose_call = mock_popen.call_args
-    assert docker_compose_call[0][0][0:2] == ["docker", "compose"]
-    assert docker_compose_call[1]["cwd"] == temp_data_dir
-
-
-@pytest.mark.asyncio
-async def test_docker_command_exists() -> None:
-    """Test that Docker is installed for integration tests."""
-    # This test helps identify if Docker is available for integration tests
-    docker = shutil.which("docker")
-    if docker is None:
-        pytest.skip("Docker not installed, skipping integration test")
-    try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            [docker, "--version"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert isinstance(result.stdout, str)
-        assert "Docker version" in result.stdout
-    except (subprocess.SubprocessError, FileNotFoundError):
-        pytest.skip("Docker not installed, skipping integration test")
-
-
-@pytest.mark.skipif(
-    os.environ.get("INTEGRATION_TESTS") != "1", reason="Integration tests disabled"
-)
-@pytest.mark.asyncio
-async def test_run_docker_compose_integration(temp_data_dir: Path) -> None:
-    """Integration test for docker compose (only runs when enabled)."""
-    docker = shutil.which("docker")
-    if docker is None:
-        pytest.skip("Docker not installed, skipping integration test")
-    try:
-        # Check if Docker is available
-        await asyncio.to_thread(
-            subprocess.run,
-            [docker, "--version"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except (subprocess.SubprocessError, FileNotFoundError):
-        pytest.skip("Docker not installed, skipping integration test")
-
-    # Create basic docker-compose.yml file for testing
-    docker_compose_content = """
-    services:
-      hello:
-        image: hello-world
-    """
-    compose_file = temp_data_dir / "docker-compose.yml"
-    compose_file.write_text(docker_compose_content)
-
-    # Run docker compose
-    result = await run_docker_compose(temp_data_dir, debug=True)
-
-    # Clean up - remove the container
-    await asyncio.to_thread(
-        subprocess.run,
-        [docker, "compose", "down"],
-        cwd=temp_data_dir,
-        capture_output=True,
-        check=False,
-    )
-
-    # Check results
-    assert result is True
