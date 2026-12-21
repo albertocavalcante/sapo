@@ -20,7 +20,7 @@ def calculate_sha256(file_path: Path) -> str:
         str: The SHA256 hash of the file
     """
     sha256_hash = hashlib.sha256()
-    with open(file_path, "rb") as f:
+    with file_path.open("rb") as f:
         for byte_block in iter(lambda: f.read(4096), b""):
             sha256_hash.update(byte_block)
     return sha256_hash.hexdigest()
@@ -63,5 +63,5 @@ def verify_checksum(file_path: Path, expected_checksum_url: str) -> bool:
         return True
 
     except Exception as e:
-        console.print(f"[red]Error verifying checksum: {str(e)}[/]")
+        console.print(f"[red]Error verifying checksum: {e!s}[/]")
         return False

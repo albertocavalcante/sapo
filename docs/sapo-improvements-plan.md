@@ -34,48 +34,45 @@ sapo/cli/install_mode/validator/
 ```python
 # sapo/cli/install_mode/validator/oss_validator.py
 
+
 class ArtifactoryOSSValidator(BaseValidator):
     """Validates system.yaml for OSS compatibility."""
-    
+
     INVALID_OSS_KEYS = {
-        'artifactory.primary',
-        'artifactory.pool',
-        'artifactory.javaOpts',
-        'artifactory.network',
-        'artifactory.cache',
-        'artifactory.security',
-        'artifactory.access',
-        'shared.database.properties'
+        "artifactory.primary",
+        "artifactory.pool",
+        "artifactory.javaOpts",
+        "artifactory.network",
+        "artifactory.cache",
+        "artifactory.security",
+        "artifactory.access",
+        "shared.database.properties",
     }
-    
+
     REQUIRED_KEYS = {
-        'configVersion': int,
-        'shared.security.joinKey': str,
-        'shared.node.id': str,
-        'shared.database.type': str
+        "configVersion": int,
+        "shared.security.joinKey": str,
+        "shared.node.id": str,
+        "shared.database.type": str,
     }
-    
+
     def validate(self, config: dict) -> ValidationResult:
         """Validate configuration for OSS edition."""
         errors = []
         warnings = []
-        
+
         # Check for invalid keys
         invalid_keys = self._find_invalid_keys(config, self.INVALID_OSS_KEYS)
         if invalid_keys:
-            errors.extend([
-                f"Key '{key}' is not supported in OSS version"
-                for key in invalid_keys
-            ])
-        
+            errors.extend(
+                [f"Key '{key}' is not supported in OSS version" for key in invalid_keys]
+            )
+
         # Check required keys
         missing_keys = self._check_required_keys(config, self.REQUIRED_KEYS)
         if missing_keys:
-            errors.extend([
-                f"Required key '{key}' is missing"
-                for key in missing_keys
-            ])
-        
+            errors.extend([f"Required key '{key}' is missing" for key in missing_keys])
+
         return ValidationResult(errors=errors, warnings=warnings)
 ```
 
@@ -121,11 +118,12 @@ shared:
 ```python
 # sapo/cli/install_mode/docker/config.py
 
+
 class DockerConfig(BaseModel):
     """Docker deployment configuration."""
-    
+
     edition: str = Field(default="oss", description="Artifactory edition (oss/pro)")
-    
+
     def get_template_name(self, template_type: str) -> str:
         """Get template name based on edition."""
         if template_type == "system.yaml":
@@ -229,63 +227,64 @@ artifactory:
 ```python
 # sapo/cli/install_mode/diagnostics.py
 
+
 class ArtifactoryDiagnostics:
     """Diagnostic tools for troubleshooting Artifactory issues."""
-    
+
     SERVICE_ENDPOINTS = {
-        'access': {
-            'url': 'http://localhost:8040/access/api/v1/system/ping',
-            'port': 8040,
-            'name': 'Access Service'
+        "access": {
+            "url": "http://localhost:8040/access/api/v1/system/ping",
+            "port": 8040,
+            "name": "Access Service",
         },
-        'router': {
-            'url': 'http://localhost:8046/router/api/v1/system/health',
-            'port': 8046,
-            'name': 'Router Service'
+        "router": {
+            "url": "http://localhost:8046/router/api/v1/system/health",
+            "port": 8046,
+            "name": "Router Service",
         },
-        'artifactory': {
-            'url': 'http://localhost:8081/artifactory/api/system/ping',
-            'port': 8081,
-            'name': 'Artifactory Service'
+        "artifactory": {
+            "url": "http://localhost:8081/artifactory/api/system/ping",
+            "port": 8081,
+            "name": "Artifactory Service",
         },
-        'frontend': {
-            'url': 'http://localhost:8070',
-            'port': 8070,
-            'name': 'Frontend Service'
-        }
+        "frontend": {
+            "url": "http://localhost:8070",
+            "port": 8070,
+            "name": "Frontend Service",
+        },
     }
-    
+
     ERROR_PATTERNS = {
-        'yaml_validation': {
-            'pattern': r'yaml validation failed.*misplaced',
-            'message': 'Configuration validation failed. This usually means incompatible keys for OSS version.',
-            'action': 'Run with --validate-config to check configuration before starting.'
+        "yaml_validation": {
+            "pattern": r"yaml validation failed.*misplaced",
+            "message": "Configuration validation failed. This usually means incompatible keys for OSS version.",
+            "action": "Run with --validate-config to check configuration before starting.",
         },
-        'router_crash': {
-            'pattern': r'router not running|router exited',
-            'message': 'Router service crashed. This is often due to Access service not being ready.',
-            'action': 'Check if Access service is running on port 8040.'
+        "router_crash": {
+            "pattern": r"router not running|router exited",
+            "message": "Router service crashed. This is often due to Access service not being ready.",
+            "action": "Check if Access service is running on port 8040.",
         },
-        'circular_dependency': {
-            'pattern': r'Access Service ping failed after \d+ attempts',
-            'message': 'Services have circular dependency preventing startup.',
-            'action': 'Use --orchestrated-startup flag to start services in correct order.'
-        }
+        "circular_dependency": {
+            "pattern": r"Access Service ping failed after \d+ attempts",
+            "message": "Services have circular dependency preventing startup.",
+            "action": "Use --orchestrated-startup flag to start services in correct order.",
+        },
     }
-    
+
     async def diagnose(self, logs_path: Path) -> DiagnosticReport:
         """Run comprehensive diagnostics."""
         report = DiagnosticReport()
-        
+
         # Check service status
         report.services = await self._check_all_services()
-        
+
         # Analyze logs
         report.log_issues = self._analyze_logs(logs_path)
-        
+
         # Check configuration
         report.config_issues = self._validate_configuration()
-        
+
         return report
 ```
 
@@ -294,33 +293,35 @@ class ArtifactoryDiagnostics:
 ```python
 # Add to sapo/cli/cli.py
 
+
 @app.command()
 async def diagnose(
     path: Path = typer.Option(
         Path.home() / ".jfrog/artifactory",
-        "--path", "-p",
-        help="Artifactory installation path"
+        "--path",
+        "-p",
+        help="Artifactory installation path",
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v")
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
 ):
     """Diagnose Artifactory installation issues."""
     diagnostics = ArtifactoryDiagnostics()
     report = await diagnostics.diagnose(path)
-    
+
     console = Console()
-    
+
     # Display service status
     console.print("\n[bold]Service Status:[/bold]")
     for service, status in report.services.items():
         icon = "✅" if status.healthy else "❌"
         console.print(f"{icon} {service}: {status.message}")
-    
+
     # Display configuration issues
     if report.config_issues:
         console.print("\n[bold red]Configuration Issues:[/bold red]")
         for issue in report.config_issues:
             console.print(f"  • {issue}")
-    
+
     # Display log analysis
     if report.log_issues:
         console.print("\n[bold yellow]Log Analysis:[/bold yellow]")
@@ -336,17 +337,18 @@ async def diagnose(
 ```python
 # sapo/cli/config/features.py
 
+
 class FeatureFlags:
     """Feature flags for gradual rollout."""
-    
+
     OSS_VALIDATION = "oss_validation"
     ORCHESTRATED_STARTUP = "orchestrated_startup"
     ENHANCED_DIAGNOSTICS = "enhanced_diagnostics"
-    
+
     DEFAULT_FLAGS = {
         OSS_VALIDATION: True,
         ORCHESTRATED_STARTUP: False,  # Opt-in initially
-        ENHANCED_DIAGNOSTICS: True
+        ENHANCED_DIAGNOSTICS: True,
     }
 ```
 
@@ -357,20 +359,18 @@ class FeatureFlags:
 @install_app.command()
 async def docker(
     edition: str = typer.Option(
-        "oss",
-        "--edition",
-        help="Artifactory edition (oss/pro)"
+        "oss", "--edition", help="Artifactory edition (oss/pro)"
     ),
     validate_config: bool = typer.Option(
         True,
         "--validate-config/--no-validate-config",
-        help="Validate configuration before installation"
+        help="Validate configuration before installation",
     ),
     orchestrated_startup: bool = typer.Option(
         False,
         "--orchestrated-startup",
-        help="Use orchestrated startup sequence (recommended for OSS)"
-    )
+        help="Use orchestrated startup sequence (recommended for OSS)",
+    ),
 ):
     """Install Artifactory using Docker."""
     # Implementation using feature flags
@@ -383,28 +383,30 @@ async def docker(
 ```python
 # tests/test_install_mode/test_oss_validator.py
 
+
 def test_oss_validator_catches_invalid_keys():
     """Test that OSS validator catches Pro-only keys."""
     config = {
-        'configVersion': 1,
-        'shared': {...},
-        'artifactory': {
-            'primary': True,  # Invalid for OSS
-            'pool': {...}     # Invalid for OSS
-        }
+        "configVersion": 1,
+        "shared": {...},
+        "artifactory": {
+            "primary": True,  # Invalid for OSS
+            "pool": {...},  # Invalid for OSS
+        },
     }
-    
+
     validator = ArtifactoryOSSValidator()
     result = validator.validate(config)
-    
+
     assert len(result.errors) == 2
-    assert any('primary' in error for error in result.errors)
+    assert any("primary" in error for error in result.errors)
 ```
 
 ### 5.2 Integration Tests
 
 ```python
 # tests/test_integration/test_oss_installation.py
+
 
 @pytest.mark.integration
 async def test_oss_installation_with_validation():

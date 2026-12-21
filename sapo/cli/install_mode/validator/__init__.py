@@ -5,9 +5,9 @@ from .errors import ConfigurationError, ValidationError
 from .oss_validator import ArtifactoryOSSValidator
 
 __all__ = [
-    "BaseValidator",
-    "ValidationResult",
     "ArtifactoryOSSValidator",
-    "ValidationError",
+    "BaseValidator",
     "ConfigurationError",
+    "ValidationError",
+    "ValidationResult",
 ]

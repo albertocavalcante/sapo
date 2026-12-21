@@ -1,16 +1,18 @@
 """Docker container management for Artifactory."""
 
 import asyncio
+import json
 import subprocess  # nosec B404
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
+from typing import Any, cast
 
 from rich.console import Console
 
-from ..common import run_docker_command
+from sapo.cli.install_mode.common import run_docker_command
 
 
-class ContainerStatus(str, Enum):
+class ContainerStatus(StrEnum):
     """Container status types."""
 
     RUNNING = "running"
@@ -23,7 +25,7 @@ class ContainerStatus(str, Enum):
 class DockerContainerManager:
     """Manages Docker containers for Artifactory."""
 
-    def __init__(self, compose_dir: Path, console: Console | None = None):
+    def __init__(self, compose_dir: Path, console: Console | None = None) -> None:
         self.compose_dir = compose_dir
         self.console = console or Console()
 
@@ -54,6 +56,7 @@ class DockerContainerManager:
         self.console.print("[yellow]Cleaning up existing Docker environment...[/]")
 
         # First try with docker compose
+        compose_failed = False
         try:
             # Check if docker-compose.yml exists in the given directory
             if not (self.compose_dir / "docker-compose.yml").exists():
@@ -74,6 +77,7 @@ class DockerContainerManager:
                         "[green]Successfully cleaned up Docker Compose environment.[/]"
                     )
                 else:
+                    compose_failed = True
                     if debug:
                         self.console.print(
                             f"[yellow]Docker Compose cleanup warning: {process.stderr}[/]"
@@ -103,7 +107,7 @@ class DockerContainerManager:
             # additional network removal is only attempted when the compose command
             # fails, which is already covered by tests that simulate failure.
 
-            if "process" in locals() and process.returncode != 0:
+            if compose_failed:
                 run_docker_command(
                     ["docker", "network", "rm", "artifactory_network"],
                     capture_output=True,
@@ -136,7 +140,7 @@ class DockerContainerManager:
         try:
             # Execute docker compose up
             cmd = ["docker", "compose", "up", "-d"]
-            process = subprocess.Popen(  # nosec B603
+            process = subprocess.Popen(  # noqa: S603  # nosec B603
                 cmd,
                 cwd=self.compose_dir,
                 stdout=subprocess.PIPE,
@@ -147,7 +151,7 @@ class DockerContainerManager:
             )
 
             # Collect all output for error reporting
-            output_lines = []
+            output_lines: list[str] = []
 
             # Stream the output
             if process.stdout is not None:
@@ -286,13 +290,13 @@ class DockerContainerManager:
             raw_output = result.stdout.strip()
 
             # Handle JSON output (used in unit tests)
-            if raw_output.startswith("{") or raw_output.startswith("["):
-                import json
-
+            if raw_output.startswith(("{", "[")):
                 try:
-                    data = json.loads(raw_output)
-                    if isinstance(data, list):
-                        data = data[0]
+                    parsed: Any = json.loads(raw_output)
+                    data = cast(
+                        "dict[str, Any]",
+                        parsed[0] if isinstance(parsed, list) else parsed,
+                    )
 
                     status = data.get("State", {}).get("Status", "")
                     health_state = (
@@ -328,10 +332,9 @@ class DockerContainerManager:
                     return ContainerStatus.HEALTHY
 
                 return ContainerStatus.RUNNING
-            elif status == "exited":
+            if status == "exited":
                 return ContainerStatus.STOPPED
-            else:
-                return ContainerStatus.UNKNOWN
+            return ContainerStatus.UNKNOWN
 
         except Exception:
             return ContainerStatus.UNKNOWN

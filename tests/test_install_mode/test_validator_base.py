@@ -1,5 +1,7 @@
 """Tests for base validator classes and data structures."""
 
+from typing import Any, override
+
 import pytest
 
 from sapo.cli.install_mode.validator.base import BaseValidator, ValidationResult
@@ -8,7 +10,7 @@ from sapo.cli.install_mode.validator.base import BaseValidator, ValidationResult
 class TestValidationResult:
     """Test the ValidationResult dataclass."""
 
-    def test_initialization_empty(self):
+    def test_initialization_empty(self) -> None:
         """Test initialization with empty lists."""
         result = ValidationResult(errors=[], warnings=[])
 
@@ -16,7 +18,7 @@ class TestValidationResult:
         assert result.warnings == []
         assert result.is_valid is True
 
-    def test_initialization_with_data(self):
+    def test_initialization_with_data(self) -> None:
         """Test initialization with data."""
         errors = ["Error 1", "Error 2"]
         warnings = ["Warning 1"]
@@ -27,7 +29,7 @@ class TestValidationResult:
         assert result.warnings == warnings
         assert result.is_valid is False
 
-    def test_is_valid_property(self):
+    def test_is_valid_property(self) -> None:
         """Test is_valid property logic."""
         # Valid when no errors
         result = ValidationResult(errors=[], warnings=["Warning"])
@@ -41,7 +43,7 @@ class TestValidationResult:
         result = ValidationResult(errors=["Error"], warnings=["Warning"])
         assert result.is_valid is False
 
-    def test_add_error(self):
+    def test_add_error(self) -> None:
         """Test adding error messages."""
         result = ValidationResult(errors=[], warnings=[])
 
@@ -53,7 +55,7 @@ class TestValidationResult:
         assert result.errors == ["First error", "Second error"]
         assert result.is_valid is False
 
-    def test_add_warning(self):
+    def test_add_warning(self) -> None:
         """Test adding warning messages."""
         result = ValidationResult(errors=[], warnings=[])
 
@@ -69,7 +71,8 @@ class TestValidationResult:
 class ConcreteValidator(BaseValidator):
     """Concrete implementation of BaseValidator for testing."""
 
-    def validate(self, config):
+    @override
+    def validate(self, config: dict[str, Any]) -> ValidationResult:
         """Simple validation implementation for testing."""
         result = ValidationResult(errors=[], warnings=[])
 
@@ -85,14 +88,14 @@ class ConcreteValidator(BaseValidator):
 class TestBaseValidator:
     """Test the BaseValidator abstract class and its helper methods."""
 
-    def test_abstract_validate_method(self):
+    def test_abstract_validate_method(self) -> None:
         """Test that BaseValidator cannot be instantiated directly."""
         with pytest.raises(
             TypeError, match="Can't instantiate abstract class BaseValidator"
         ):
-            BaseValidator()
+            BaseValidator()  # pyright: ignore[reportAbstractUsage]  # ty: ignore[abstract-class-instantiation]
 
-    def test_concrete_implementation(self):
+    def test_concrete_implementation(self) -> None:
         """Test that concrete implementations work correctly."""
         validator = ConcreteValidator()
 
@@ -111,7 +114,7 @@ class TestBaseValidator:
         assert result.is_valid is True
         assert len(result.errors) == 0
 
-    def test_key_exists_helper_simple_keys(self):
+    def test_key_exists_helper_simple_keys(self) -> None:
         """Test _key_exists helper method with simple keys."""
         validator = ConcreteValidator()
 
@@ -129,7 +132,7 @@ class TestBaseValidator:
         # Test non-existing nested key
         assert validator._key_exists(config, "nested.non_existing") is False
 
-    def test_key_exists_helper_deep_nesting(self):
+    def test_key_exists_helper_deep_nesting(self) -> None:
         """Test _key_exists helper method with deep nesting."""
         validator = ConcreteValidator()
 
@@ -152,7 +155,7 @@ class TestBaseValidator:
             is False
         )
 
-    def test_key_exists_helper_edge_cases(self):
+    def test_key_exists_helper_edge_cases(self) -> None:
         """Test _key_exists helper method with edge cases."""
         validator = ConcreteValidator()
 
@@ -170,7 +173,7 @@ class TestBaseValidator:
         config = {"key": "string_value"}
         assert validator._key_exists(config, "key.nested") is False
 
-    def test_get_value_helper_simple_keys(self):
+    def test_get_value_helper_simple_keys(self) -> None:
         """Test _get_value helper method with simple keys."""
         validator = ConcreteValidator()
 
@@ -185,7 +188,7 @@ class TestBaseValidator:
         # Test non-existing key
         assert validator._get_value(config, "non_existing") is None
 
-    def test_get_value_helper_deep_nesting(self):
+    def test_get_value_helper_deep_nesting(self) -> None:
         """Test _get_value helper method with deep nesting."""
         validator = ConcreteValidator()
 
@@ -209,7 +212,7 @@ class TestBaseValidator:
         expected_level3 = {"deep_key": "deep_value", "number": 42, "boolean": True}
         assert validator._get_value(config, "level1.level2.level3") == expected_level3
 
-    def test_get_value_helper_edge_cases(self):
+    def test_get_value_helper_edge_cases(self) -> None:
         """Test _get_value helper method with edge cases."""
         validator = ConcreteValidator()
 
@@ -232,7 +235,7 @@ class TestBaseValidator:
         config = {"key": "string_value"}
         assert validator._get_value(config, "key.nested") is None
 
-    def test_find_keys_recursive_functionality(self):
+    def test_find_keys_recursive_functionality(self) -> None:
         """Test the _find_keys_recursive helper method functionality."""
         validator = ConcreteValidator()
 
@@ -252,7 +255,7 @@ class TestBaseValidator:
         ]
         assert set(keys) == set(expected_keys)
 
-    def test_find_keys_recursive_edge_cases(self):
+    def test_find_keys_recursive_edge_cases(self) -> None:
         """Test _find_keys_recursive with edge cases."""
         validator = ConcreteValidator()
 

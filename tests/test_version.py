@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from requests.structures import CaseInsensitiveDict
 
 from sapo.cli.platform import Platform
 from sapo.cli.version import (
@@ -14,7 +15,7 @@ from sapo.cli.version import (
 )
 
 
-def test_parse_version_from_html():
+def test_parse_version_from_html() -> None:
     """Test parsing version from HTML."""
     # Valid version
     assert parse_version_from_html('<a href="7.98.17/">7.98.17/</a>') == "7.98.17"
@@ -25,14 +26,16 @@ def test_parse_version_from_html():
     assert parse_version_from_html("not a link") is None
 
 
-def test_get_package_info_success():
+def test_get_package_info_success() -> None:
     """Test getting package info with successful response."""
     mock_response = requests.Response()
     mock_response.status_code = 200
-    mock_response.headers = {
-        "content-length": "1024",
-        "last-modified": "Wed, 01 Jan 2024 00:00:00 GMT",
-    }
+    mock_response.headers = CaseInsensitiveDict(
+        {
+            "content-length": "1024",
+            "last-modified": "Wed, 01 Jan 2024 00:00:00 GMT",
+        }
+    )
 
     with patch("requests.head", return_value=mock_response):
         size, timestamp, status = get_package_info("http://example.com/package")
@@ -42,7 +45,7 @@ def test_get_package_info_success():
         assert status == "[green]Available[/]"
 
 
-def test_get_package_info_not_found():
+def test_get_package_info_not_found() -> None:
     """Test getting package info with 404 response."""
     mock_response = requests.Response()
     mock_response.status_code = 404
@@ -55,7 +58,7 @@ def test_get_package_info_not_found():
         assert status == "[red]Not Available (404)[/]"
 
 
-def test_get_package_info_error():
+def test_get_package_info_error() -> None:
     """Test getting package info with request error."""
     with patch("requests.head", side_effect=requests.RequestException("Network error")):
         size, timestamp, status = get_package_info("http://example.com/package")
@@ -65,7 +68,7 @@ def test_get_package_info_error():
         assert status == "[red]Error: Network error[/]"
 
 
-def test_get_available_versions():
+def test_get_available_versions() -> None:
     """Test getting available versions."""
     mock_response = MagicMock()
     mock_response.text = """
@@ -88,14 +91,16 @@ def test_get_available_versions():
         assert versions == ["7.98.17", "7.98.16", "7.98.15"]
 
 
-def test_get_available_versions_error():
+def test_get_available_versions_error() -> None:
     """Test getting available versions with error."""
-    with patch("requests.get", side_effect=requests.RequestException("Network error")):
-        with pytest.raises(requests.RequestException):
-            get_available_versions("http://example.com")
+    with (
+        patch("requests.get", side_effect=requests.RequestException("Network error")),
+        pytest.raises(requests.RequestException),
+    ):
+        get_available_versions("http://example.com")
 
 
-def test_display_versions_table():
+def test_display_versions_table() -> None:
     """Test displaying versions table."""
     versions = ["7.98.17", "7.98.16", "7.98.15"]
     base_url = "http://example.com"
@@ -103,7 +108,7 @@ def test_display_versions_table():
     package_pattern = "jfrog-artifactory-oss-{version}-darwin.tar.gz"
 
     # Mock get_package_info to return consistent results
-    def mock_get_package_info(url):
+    def mock_get_package_info(_url: str) -> tuple[str, str, str]:
         return "1.00 KB", "2024-01-01 00:00:00", "[green]Available[/]"
 
     with patch("sapo.cli.version.get_package_info", side_effect=mock_get_package_info):

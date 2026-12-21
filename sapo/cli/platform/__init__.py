@@ -1,10 +1,10 @@
 """Platform detection and configuration module."""
 
 import platform
-from enum import Enum
+from enum import StrEnum
 
 
-class Platform(str, Enum):
+class Platform(StrEnum):
     """Supported platforms for installation."""
 
     DARWIN = "darwin"
@@ -25,9 +25,8 @@ def get_current_platform() -> Platform:
     system = platform.system().lower()
     if system == "darwin":
         return Platform.DARWIN
-    elif system == "linux":
+    if system == "linux":
         return Platform.LINUX
-    elif system == "windows":
+    if system == "windows":
         return Platform.WINDOWS
-    else:
-        raise ValueError(f"Unsupported operating system: {system}")
+    raise ValueError(f"Unsupported operating system: {system}")

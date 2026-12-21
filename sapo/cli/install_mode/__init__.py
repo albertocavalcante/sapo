@@ -3,10 +3,10 @@
 This module handles different installation methods for Artifactory.
 """
 
-from enum import Enum
+from enum import StrEnum
 
 
-class InstallMode(str, Enum):
+class InstallMode(StrEnum):
     """Installation mode enum."""
 
     LOCAL = "local"

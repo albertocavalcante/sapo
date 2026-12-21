@@ -4,7 +4,7 @@ This module provides a custom console implementation based on Rich's Console
 with additional functionality specific to the Sapo CLI.
 """
 
-from typing import Any
+from typing import IO
 
 from rich.console import Console as RichConsole
 from rich.theme import Theme
@@ -16,11 +16,14 @@ class SapoConsole(RichConsole):
     Extends Rich's Console with Sapo-specific styling and helpers.
     """
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(
+        self, *, file: IO[str] | None = None, width: int | None = None
+    ) -> None:
         """Initialize the Sapo console with custom theme.
 
         Args:
-            **kwargs: Additional arguments to pass to the Rich Console
+            file: Stream to write to (stdout by default)
+            width: Fixed console width
         """
         # Define a custom theme with Sapo colors
         theme = Theme(
@@ -36,7 +39,7 @@ class SapoConsole(RichConsole):
         )
 
         # Initialize the Rich console with our theme
-        super().__init__(theme=theme, **kwargs)
+        super().__init__(theme=theme, file=file, width=width)
 
     def info(self, message: str) -> None:
         """Print an informational message.

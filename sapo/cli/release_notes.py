@@ -1,6 +1,7 @@
 """Release notes module."""
 
 import re
+from http import HTTPStatus
 from typing import Any
 
 import aiohttp
@@ -19,6 +20,9 @@ console = Console()
 BASE_URL = "https://jfrog.com/help"
 MAP_ID = "booxtVWM8HjIoXm7gJVD9A"
 
+ISSUE_COLUMNS: tuple[str, ...] = ("id", "component", "severity", "description")
+SEVERITY_INDEX = ISSUE_COLUMNS.index("severity")
+
 
 def debug_print(msg: str, debug: bool = False) -> None:
     """Print debug message if debug mode is enabled."""
@@ -35,7 +39,7 @@ async def get_map_info(
 
     try:
         async with session.get(url) as response:
-            if response.status != 200:
+            if response.status != HTTPStatus.OK:
                 debug_print(
                     f"Failed to load map info. Status: {response.status}", debug
                 )
@@ -44,7 +48,7 @@ async def get_map_info(
             result: dict[str, Any] = await response.json()
             return result
     except Exception as e:
-        debug_print(f"Error loading map info: {str(e)}", debug)
+        debug_print(f"Error loading map info: {e!s}", debug)
         return None
 
 
@@ -57,14 +61,14 @@ async def get_topics(
 
     try:
         async with session.get(url) as response:
-            if response.status != 200:
+            if response.status != HTTPStatus.OK:
                 debug_print(f"Failed to load topics. Status: {response.status}", debug)
                 return None
 
             result: list[dict[str, Any]] = await response.json()
             return result
     except Exception as e:
-        debug_print(f"Error loading topics: {str(e)}", debug)
+        debug_print(f"Error loading topics: {e!s}", debug)
         return None
 
 
@@ -88,44 +92,30 @@ async def _parse_release_content(
 
     # Extract release date
     release_date = ""
-    date_p = soup.find("p", string=lambda s: s and "Released:" in s)
+    date_p = soup.find("p", string=re.compile("Released:"))
     if date_p:
         release_date = date_p.get_text().strip()
 
     # Extract resolved issues table
     issues_table = soup.find("table", class_="informaltable")
-    if (
-        not issues_table
-        or not hasattr(issues_table, "find")
-        or not hasattr(issues_table, "find_all")
-    ):
+    if issues_table is None:
         debug_print("No issues table found in content", debug)
         return None
 
-    # Get headers and rows
-    headers = []
-    header_row = issues_table.find("tr")
-    if header_row and hasattr(header_row, "find_all"):
-        headers = [th.get_text().strip() for th in header_row.find_all(["th"])]
-
-    rows = []
-    for row in issues_table.find_all("tr")[1:]:  # Skip header row
-        if hasattr(row, "find_all"):
-            cells = [td.get_text().strip() for td in row.find_all(["td"])]
-            rows.append(cells)
-
-    # Group issues by severity
-    issues = []
-    for row in rows:
-        if len(row) >= 4:  # JIRA Issue, Component, Severity, Description
-            issues.append(
-                {
-                    "id": row[0],
-                    "component": row[1],
-                    "severity": row[2],
-                    "description": row[3],
-                }
-            )
+    table_rows = issues_table.find_all("tr")
+    headers = (
+        [th.get_text().strip() for th in table_rows[0].find_all("th")]
+        if table_rows
+        else []
+    )
+    rows = [
+        [td.get_text().strip() for td in row.find_all("td")] for row in table_rows[1:]
+    ]
+    issues: list[dict[str, str]] = [
+        dict(zip(ISSUE_COLUMNS, row, strict=False))
+        for row in rows
+        if len(row) >= len(ISSUE_COLUMNS)
+    ]
 
     severity_order = ["Critical", "High", "Medium", "Low"]
     by_severity: dict[str, list[dict[str, str]]] = {sev: [] for sev in severity_order}
@@ -173,7 +163,7 @@ async def get_release_notes(version: str, debug: bool = False) -> dict[str, Any]
                 f"{BASE_URL}/api/khub/maps/{MAP_ID}/topics/{target_topic['id']}/content"
             )
             async with session.get(content_url) as response:
-                if response.status != 200:
+                if response.status != HTTPStatus.OK:
                     debug_print(
                         f"Failed to get content. Status: {response.status}", debug
                     )
@@ -190,7 +180,7 @@ async def get_release_notes(version: str, debug: bool = False) -> dict[str, Any]
                 return parsed_content
 
     except Exception as e:
-        debug_print(f"Error: {str(e)}", debug)
+        debug_print(f"Error: {e!s}", debug)
         return None
 
 
@@ -203,7 +193,7 @@ async def list_available_versions(debug: bool = False) -> list[str]:
         # Create a client session with proxy support
         async with create_client_session(debug) as session:
             async with session.get(url) as response:
-                if response.status != 200:
+                if response.status != HTTPStatus.OK:
                     debug_print("Failed to load versions index", debug)
                     return []
 
@@ -211,7 +201,7 @@ async def list_available_versions(debug: bool = False) -> list[str]:
                 soup = BeautifulSoup(content, "html.parser")
 
                 # Extract version links
-                versions = []
+                versions: list[str] = []
                 for link in soup.find_all("a", href=True):
                     # Try to extract version from URL
                     if hasattr(link, "get") and link.get("href"):
@@ -237,7 +227,7 @@ async def list_available_versions(debug: bool = False) -> list[str]:
                 return versions
 
     except Exception as e:
-        debug_print(f"Error listing versions: {str(e)}", debug)
+        debug_print(f"Error listing versions: {e!s}", debug)
         return []
 
 
@@ -276,14 +266,16 @@ async def display_release_notes(version: str, debug: bool = False) -> None:
             for row in notes["rows"]:
                 # Style the severity column
                 styled_row = list(row)
-                if len(row) >= 3:  # Has severity column
+                if len(row) > SEVERITY_INDEX:
                     severity_style = {
                         "Critical": "red",
                         "High": "yellow",
                         "Medium": "blue",
                         "Low": "green",
-                    }.get(row[2], "white")
-                    styled_row[2] = Text(row[2], style=severity_style)
+                    }.get(row[SEVERITY_INDEX], "white")
+                    styled_row[SEVERITY_INDEX] = Text(
+                        row[SEVERITY_INDEX], style=severity_style
+                    )
                 table.add_row(*styled_row)
 
             console.print(table)

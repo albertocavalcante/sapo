@@ -1,15 +1,15 @@
 """Version listing and management module."""
 
-from datetime import datetime
-from typing import Optional  # noqa: F401 (kept for exported API types)
+from email.utils import parsedate_to_datetime
+from http import HTTPStatus
 
 import requests
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 
-from ..platform import Platform
-from ..size import format_size
+from sapo.cli.platform import Platform
+from sapo.cli.size import format_size
 
 console = Console()
 
@@ -27,7 +27,7 @@ def parse_version_from_html(line: str) -> str | None:
     if 'href="' not in line or line.endswith('../"'):
         return None
 
-    version = line.split('href="')[1].split("/")[0]
+    version = line.split('href="')[1].split("/", maxsplit=1)[0]
     if not version[0].isdigit():
         return None
 
@@ -46,7 +46,7 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
     """
     try:
         response = requests.head(url, timeout=5)
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             # Format size
             content_length = response.headers.get("content-length")
             size_str = format_size(int(content_length)) if content_length else "N/A"
@@ -55,7 +55,7 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
             last_modified = response.headers.get("last-modified")
             if last_modified:
                 try:
-                    dt = datetime.strptime(last_modified, "%a, %d %b %Y %H:%M:%S %Z")
+                    dt = parsedate_to_datetime(last_modified)
                     timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
                 except ValueError:
                     timestamp = last_modified
@@ -70,7 +70,7 @@ def get_package_info(url: str) -> tuple[str | None, str | None, str]:
     except Exception as e:
         size_str = "N/A"
         timestamp = "N/A"
-        status = f"[red]Error: {str(e)}[/]"
+        status = f"[red]Error: {e!s}[/]"
 
     return size_str, timestamp, status
 
@@ -93,10 +93,10 @@ def get_available_versions(base_url: str) -> list[str]:
         response.raise_for_status()
     except Exception as e:
         raise requests.exceptions.RequestException(
-            f"Error fetching versions: {str(e)}"
+            f"Error fetching versions: {e!s}"
         ) from e
 
-    versions = []
+    versions: list[str] = []
     for line in response.text.splitlines():
         version = parse_version_from_html(line)
         if version:

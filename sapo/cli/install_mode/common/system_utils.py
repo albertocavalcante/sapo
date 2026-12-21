@@ -2,7 +2,7 @@
 
 import platform
 import shutil
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 from rich.console import Console
@@ -12,7 +12,7 @@ from . import OperationStatus
 console = Console()
 
 
-class Platform(str, Enum):
+class Platform(StrEnum):
     """Platform types."""
 
     LINUX = "Linux"
@@ -41,7 +41,7 @@ def check_disk_space(path: Path) -> tuple[float, float, float]:
     """
     try:
         # Use shutil.disk_usage for cross-platform compatibility
-        total_bytes, used_bytes, free_bytes = shutil.disk_usage(path)
+        total_bytes, _used_bytes, free_bytes = shutil.disk_usage(path)
         free_gb = free_bytes / (1024**3)
         total_gb = total_bytes / (1024**3)
         percentage_free = (free_bytes / total_bytes) * 100 if total_bytes > 0 else 0
@@ -80,7 +80,7 @@ def set_directory_permissions(
     # For Unix-like systems (Linux and macOS), we'll provide instructions instead of running sudo
     try:
         # Generate instructions for manual permission setting
-        instructions = []
+        instructions: list[str] = []
         instructions.append(f"chown -R {owner} {directory}")
 
         if platform_type == Platform.DARWIN:
@@ -101,5 +101,5 @@ def set_directory_permissions(
     except Exception as e:
         return (
             OperationStatus.ERROR,
-            f"Error preparing permission instructions: {str(e)}",
+            f"Error preparing permission instructions: {e!s}",
         )

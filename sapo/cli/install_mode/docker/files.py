@@ -2,20 +2,21 @@
 
 import platform
 import shutil
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 from rich.console import Console
 
-from ..common import OperationStatus
-from ..common.directory_utils import create_artifactory_structure
-from ..common.file_utils import FileOperationResult, safe_write_file
-from ..common.system_utils import set_directory_permissions
-from ..templates import render_template_from_file
+from sapo.cli.install_mode.common import OperationStatus
+from sapo.cli.install_mode.common.directory_utils import create_artifactory_structure
+from sapo.cli.install_mode.common.file_utils import FileOperationResult, safe_write_file
+from sapo.cli.install_mode.common.system_utils import set_directory_permissions
+from sapo.cli.install_mode.templates import render_template_from_file
+
 from .config import DockerConfig
 
 
-class FileType(str, Enum):
+class FileType(StrEnum):
     """Types of files generated for Docker installation."""
 
     ENV = "env"
@@ -32,7 +33,7 @@ class DockerFileManager:
         console: Console | None = None,
         use_named_volumes: bool = False,
         volume_names: dict[str, str] | None = None,
-    ):
+    ) -> None:
         self.config = config
         self.console = console or Console()
         self.use_named_volumes = use_named_volumes
@@ -55,7 +56,7 @@ class DockerFileManager:
         # Generate files
         self.console.print(f"[bold]Generating files in {self.config.output_dir}...[/]")
 
-        results = {}
+        results: dict[FileType, FileOperationResult] = {}
         results[FileType.ENV] = self._generate_env_file(non_interactive)
         results[FileType.DOCKER_COMPOSE] = self._generate_docker_compose(
             non_interactive
@@ -261,7 +262,7 @@ class DockerFileManager:
                 return FileOperationResult(
                     status=OperationStatus.ERROR,
                     path=system_yaml_path,
-                    message=f"Failed to remove directory: {str(e)}",
+                    message=f"Failed to remove directory: {e!s}",
                 )
 
         # Write to etc directory first (main location)

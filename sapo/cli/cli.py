@@ -4,12 +4,16 @@ This module contains all command definitions for the Sapo CLI application,
 using the Typer framework to define the command structure and options.
 """
 
+# Typer types `click_type` loosely, which makes every `typer.Option` partly unknown.
+# pyright: reportUnknownMemberType=false
+
 import asyncio
 import datetime
 from pathlib import Path
 from typing import cast
 
 import typer
+import yaml
 from rich.console import Console
 
 from .artifactory import (
@@ -158,7 +162,7 @@ def install(
             console.print("[bold]Using named Docker volumes for Artifactory[/]")
 
             # Collect volume sizes if specified
-            volume_sizes = {}
+            volume_sizes: dict[str, str] = {}
             if data_volume_size:
                 volume_sizes["data"] = data_volume_size
             if logs_volume_size:
@@ -171,7 +175,7 @@ def install(
                 volume_sizes["etc"] = etc_volume_size
 
             # Collect host paths for volumes if specified
-            host_paths = {}
+            host_paths: dict[str, Path] = {}
             if data_host_path:
                 host_paths["data"] = data_host_path
             if logs_host_path:
@@ -335,7 +339,9 @@ def volume_create(
         volumes = volume_manager.create_volume_set(
             name,
             driver=driver,
-            size_opts=cast(dict[VolumeType | str, dict[str, str]] | None, volume_sizes),
+            size_opts=cast(
+                "dict[VolumeType | str, dict[str, str]] | None", volume_sizes
+            ),
         )
 
         # Display created volumes
@@ -346,13 +352,11 @@ def volume_create(
         console.print("\n[bold]Add this to your docker-compose.yml under 'volumes:'[/]")
 
         compose_volumes = volume_manager.generate_compose_volumes(volumes)
-        import yaml
-
         console.print(yaml.dump(compose_volumes, default_flow_style=False))
 
     except Exception as e:
         console.print(f"[bold red]Error creating volumes:[/] {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 @volume_app.command(name="delete")
@@ -515,7 +519,7 @@ def import_path(
         target_volume = volume_manager.create_volume(
             volume_type,
             name_suffix
-            or f"imported_{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}",
+            or f"imported_{datetime.datetime.now().astimezone().strftime('%Y%m%d%H%M%S')}",
             driver=driver,
             display_name=f"Imported {volume_type.value} from {source_path.name}",
         )
@@ -534,7 +538,7 @@ def import_path(
 
     except Exception as e:
         console.print(f"[bold red]Failed to import data:[/] {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 @volume_app.command()

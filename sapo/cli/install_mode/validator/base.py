@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 
 @dataclass
@@ -39,7 +39,6 @@ class BaseValidator(ABC):
         Returns:
             ValidationResult with errors and warnings
         """
-        pass
 
     def _key_exists(self, config: dict[str, Any], key_path: str) -> bool:
         """Check if a nested key exists in configuration.
@@ -52,17 +51,17 @@ class BaseValidator(ABC):
             True if key exists, False otherwise
         """
         keys = key_path.split(".")
-        current = config
+        current: Any = config
 
         for key in keys:
             if isinstance(current, dict) and key in current:
-                current = current[key]
+                current = cast("dict[str, Any]", current)[key]
             else:
                 return False
 
         return True
 
-    def _get_value(self, config: dict[str, Any], key_path: str) -> Any | None:
+    def _get_value(self, config: dict[str, Any], key_path: str) -> object:
         """Get value from nested key path.
 
         Args:
@@ -73,11 +72,11 @@ class BaseValidator(ABC):
             Value if exists, None otherwise
         """
         keys = key_path.split(".")
-        current = config
+        current: Any = config
 
         for key in keys:
             if isinstance(current, dict) and key in current:
-                current = current[key]
+                current = cast("dict[str, Any]", current)[key]
             else:
                 return None
 
@@ -85,7 +84,7 @@ class BaseValidator(ABC):
 
     def _find_keys_recursive(
         self,
-        config: dict[str, Any] | str | int | float | bool | None,
+        config: dict[str, Any] | str | float | bool | None,
         prefix: str = "",
     ) -> list[str]:
         """Recursively find all keys in configuration.
@@ -107,6 +106,8 @@ class BaseValidator(ABC):
             keys.append(full_key)
 
             if isinstance(value, dict):
-                keys.extend(self._find_keys_recursive(value, full_key))
+                keys.extend(
+                    self._find_keys_recursive(cast("dict[str, Any]", value), full_key)
+                )
 
         return keys

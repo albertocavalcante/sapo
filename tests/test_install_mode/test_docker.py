@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -16,14 +18,14 @@ from sapo.cli.install_mode.templates import render_template_from_file
 
 
 @pytest.fixture
-def temp_data_dir():
+def temp_data_dir() -> Iterator[Path]:
     """Create a temporary directory for testing."""
     with tempfile.TemporaryDirectory() as tmpdir:
         yield Path(tmpdir)
 
 
 @pytest.fixture
-def docker_config():
+def docker_config() -> DockerConfig:
     """Create a DockerConfig instance for testing."""
     return DockerConfig(
         version="7.111.4",
@@ -38,7 +40,7 @@ def docker_config():
 class TestDockerConfig:
     """Test suite for the DockerConfig class."""
 
-    def test_initialization(self):
+    def test_initialization(self) -> None:
         """Test DockerConfig initialization and defaults."""
         # Test with minimal parameters
         config = DockerConfig(version="7.111.4")
@@ -64,7 +66,7 @@ class TestDockerConfig:
         assert config.data_dir == Path("/custom/path")
         assert config.joinkey == "custom-key"
 
-    def test_generate_password(self):
+    def test_generate_password(self) -> None:
         """Test password generation."""
         config = DockerConfig(version="7.111.4")
 
@@ -81,7 +83,7 @@ class TestDockerConfig:
         another_password = config.generate_password("admin")
         assert another_password != password  # Should be different
 
-    def test_generate_joinkey(self):
+    def test_generate_joinkey(self) -> None:
         """Test join key generation."""
         # Test with no initial join key
         config = DockerConfig(version="7.111.4")
@@ -98,7 +100,7 @@ class TestDockerConfig:
 class TestDockerTemplates:
     """Test suite for Docker template rendering."""
 
-    def test_render_env_template(self, docker_config):
+    def test_render_env_template(self, docker_config: DockerConfig) -> None:
         """Test rendering the .env template."""
         context = {
             "artifactory_version": docker_config.version,
@@ -129,7 +131,7 @@ class TestDockerTemplates:
                 assert context["external_port"] == docker_config.port
                 assert context["use_postgres"] is True  # PostgreSQL should be default
 
-    def test_render_docker_compose_template(self, docker_config):
+    def test_render_docker_compose_template(self, docker_config: DockerConfig) -> None:
         """Test rendering the docker-compose.yml template."""
         context = {
             "docker_registry": "releases-docker.jfrog.io",
@@ -147,7 +149,7 @@ class TestDockerTemplates:
         assert context["db_type"] == "postgresql"
         assert context["use_postgres"] is True
 
-    def test_render_system_yaml_template(self, docker_config):
+    def test_render_system_yaml_template(self, docker_config: DockerConfig) -> None:
         """Test rendering the system.yaml template."""
         context = {
             "use_postgres": docker_config.database_type == DatabaseType.POSTGRESQL,
@@ -165,11 +167,14 @@ class TestDockerTemplates:
 @pytest.mark.asyncio
 @mock.patch("asyncio.sleep")
 @mock.patch("subprocess.Popen")
-@mock.patch("shutil.which", return_value="/usr/bin/docker")
+@mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
 @mock.patch("subprocess.run")
 async def test_run_docker_compose(
-    mock_run, mock_which, mock_popen, mock_sleep, temp_data_dir
-):
+    mock_run: mock.MagicMock,
+    mock_popen: mock.MagicMock,
+    mock_sleep: mock.MagicMock,
+    temp_data_dir: Path,
+) -> None:
     """Test running docker compose."""
     # Configure mock for docker --version
     version_check = mock.MagicMock()
@@ -215,16 +220,22 @@ async def test_run_docker_compose(
     assert docker_compose_call[1]["cwd"] == temp_data_dir
 
 
-def test_docker_command_exists():
+@pytest.mark.asyncio
+async def test_docker_command_exists() -> None:
     """Test that Docker is installed for integration tests."""
     # This test helps identify if Docker is available for integration tests
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker not installed, skipping integration test")
     try:
-        result = subprocess.run(
-            ["docker", "--version"],
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [docker, "--version"],
             capture_output=True,
             text=True,
             check=True,
         )
+        assert isinstance(result.stdout, str)
         assert "Docker version" in result.stdout
     except (subprocess.SubprocessError, FileNotFoundError):
         pytest.skip("Docker not installed, skipping integration test")
@@ -234,12 +245,19 @@ def test_docker_command_exists():
     os.environ.get("INTEGRATION_TESTS") != "1", reason="Integration tests disabled"
 )
 @pytest.mark.asyncio
-async def test_run_docker_compose_integration(temp_data_dir):
+async def test_run_docker_compose_integration(temp_data_dir: Path) -> None:
     """Integration test for docker compose (only runs when enabled)."""
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker not installed, skipping integration test")
     try:
         # Check if Docker is available
-        subprocess.run(
-            ["docker", "--version"], check=True, capture_output=True, text=True
+        await asyncio.to_thread(
+            subprocess.run,
+            [docker, "--version"],
+            check=True,
+            capture_output=True,
+            text=True,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         pytest.skip("Docker not installed, skipping integration test")
@@ -257,10 +275,12 @@ async def test_run_docker_compose_integration(temp_data_dir):
     result = await run_docker_compose(temp_data_dir, debug=True)
 
     # Clean up - remove the container
-    subprocess.run(
-        ["docker", "compose", "down"],
+    await asyncio.to_thread(
+        subprocess.run,
+        [docker, "compose", "down"],
         cwd=temp_data_dir,
         capture_output=True,
+        check=False,
     )
 
     # Check results

@@ -2,6 +2,7 @@
 
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +16,7 @@ from sapo.cli.install_mode.docker.container import (
 
 
 @pytest.fixture
-def temp_compose_dir():
+def temp_compose_dir() -> Iterator[Path]:
     """Create a temporary directory for testing compose files."""
     with tempfile.TemporaryDirectory() as tmpdir:
         compose_dir = Path(tmpdir)
@@ -24,7 +25,7 @@ def temp_compose_dir():
 
 
 @pytest.fixture
-def mock_console():
+def mock_console() -> mock.MagicMock:
     """Create a mock console for testing."""
     console = mock.MagicMock(spec=Console)
     console.print = mock.MagicMock()
@@ -34,7 +35,9 @@ def mock_console():
 class TestDockerContainerManager:
     """Tests for DockerContainerManager."""
 
-    def test_initialization(self, temp_compose_dir, mock_console):
+    def test_initialization(
+        self, temp_compose_dir: Path, mock_console: mock.MagicMock
+    ) -> None:
         """Test initialization of the container manager."""
         manager = DockerContainerManager(temp_compose_dir, mock_console)
 
@@ -42,7 +45,12 @@ class TestDockerContainerManager:
         assert manager.console == mock_console
 
     @mock.patch("sapo.cli.install_mode.docker.container.run_docker_command")
-    def test_is_docker_available(self, mock_run, temp_compose_dir, mock_console):
+    def test_is_docker_available(
+        self,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test checking if Docker is available."""
         # Setup mock
         mock_run.return_value = subprocess.CompletedProcess(
@@ -75,7 +83,12 @@ class TestDockerContainerManager:
         )
 
     @mock.patch("sapo.cli.install_mode.docker.container.run_docker_command")
-    def test_clean_environment(self, mock_run, temp_compose_dir, mock_console):
+    def test_clean_environment(
+        self,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test cleaning up Docker environment."""
         # Setup mocks
         mock_run.return_value = subprocess.CompletedProcess(
@@ -110,11 +123,14 @@ class TestDockerContainerManager:
             "[green]Cleaned up artifactory containers.[/]"
         )
 
-    @mock.patch("shutil.which", return_value="/usr/bin/docker")
+    @mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.run")
     def test_clean_environment_with_errors(
-        self, mock_run, mock_which, temp_compose_dir, mock_console
-    ):
+        self,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test cleaning up Docker environment with errors."""
         # Setup mocks for compose failure
         mock_run.side_effect = [
@@ -161,7 +177,7 @@ class TestDockerContainerManager:
         )
 
     @pytest.mark.asyncio
-    @mock.patch("shutil.which", return_value="/usr/bin/docker")
+    @mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.run")
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.Popen")
     @mock.patch(
@@ -169,13 +185,12 @@ class TestDockerContainerManager:
     )
     async def test_start_containers(
         self,
-        mock_is_docker,
-        mock_popen,
-        mock_run,
-        mock_which,
-        temp_compose_dir,
-        mock_console,
-    ):
+        mock_is_docker: mock.MagicMock,
+        mock_popen: mock.MagicMock,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test starting Docker containers."""
         # Setup mocks
         mock_is_docker.return_value = True
@@ -197,9 +212,8 @@ class TestDockerContainerManager:
         # Create manager
         manager = DockerContainerManager(temp_compose_dir, mock_console)
 
-        # Mock the wait_for_health and print_container_status methods
+        # Mock the wait_for_health method
         manager.wait_for_health = mock.AsyncMock(return_value=True)
-        manager.print_container_status = mock.MagicMock()
 
         # Start containers
         result = await manager.start_containers()
@@ -221,7 +235,7 @@ class TestDockerContainerManager:
         )
 
     @pytest.mark.asyncio
-    @mock.patch("shutil.which", return_value="/usr/bin/docker")
+    @mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.run")
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.Popen")
     @mock.patch(
@@ -229,13 +243,12 @@ class TestDockerContainerManager:
     )
     async def test_start_containers_failure(
         self,
-        mock_is_docker,
-        mock_popen,
-        mock_run,
-        mock_which,
-        temp_compose_dir,
-        mock_console,
-    ):
+        mock_is_docker: mock.MagicMock,
+        mock_popen: mock.MagicMock,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test starting Docker containers with failure."""
         # Setup mocks
         mock_is_docker.return_value = True
@@ -266,11 +279,14 @@ class TestDockerContainerManager:
         )
         mock_console.print.assert_any_call("[red]Error: failed to start[/]")
 
-    @mock.patch("shutil.which", return_value="/usr/bin/docker")
+    @mock.patch("shutil.which", new=mock.Mock(return_value="/usr/bin/docker"))
     @mock.patch("sapo.cli.install_mode.docker.container.subprocess.run")
     def test_get_container_status(
-        self, mock_run, mock_which, temp_compose_dir, mock_console
-    ):
+        self,
+        mock_run: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test getting container status."""
         # Setup mocks for different status cases
         mock_run.side_effect = [
@@ -315,7 +331,12 @@ class TestDockerContainerManager:
 
     @pytest.mark.asyncio
     @mock.patch("sapo.cli.install_mode.docker.container.asyncio.sleep")
-    async def test_wait_for_health(self, mock_sleep, temp_compose_dir, mock_console):
+    async def test_wait_for_health(
+        self,
+        mock_sleep: mock.MagicMock,
+        temp_compose_dir: Path,
+        mock_console: mock.MagicMock,
+    ) -> None:
         """Test waiting for container health."""
         # Create manager with a mocked get_container_status
         manager = DockerContainerManager(temp_compose_dir, mock_console)
@@ -333,7 +354,7 @@ class TestDockerContainerManager:
 
         status_iter = iter(status_sequence)
 
-        def mock_get_status(container_name):
+        def mock_get_status(container_name: str) -> ContainerStatus:
             try:
                 current_statuses = next(status_iter)
                 return current_statuses[0 if container_name == "artifactory" else 1]

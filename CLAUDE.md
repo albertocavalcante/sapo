@@ -18,7 +18,9 @@
 - **Package Manager**: Poetry (use `poetry add` not `pip install`)
 - **Linting**: `poetry run ruff check --fix`
 - **Formatting**: `poetry run ruff format` 
-- **Type checking**: `poetry run mypy sapo/`
+- **Type checking**: `poetry run basedpyright` and `poetry run ty check`
+- **Everything CI runs**: `just check`
+- **Lint exceptions**: `per-file-ignores` in `pyproject.toml` lists existing debt; remove entries, never add them
 - **Testing**: `poetry run pytest`
 
 ## Important Notes
