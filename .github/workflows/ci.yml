@@ -19,13 +19,16 @@ concurrency:
 env:
   PYTHON_VERSION: "3.13"
   POETRY_VERSION: "2.1.1"
+  POETRY_VIRTUALENVS_CREATE: "true"
+  POETRY_VIRTUALENVS_IN_PROJECT: "true"
+  POETRY_INSTALLER_PARALLEL: "true"
 
 jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -34,12 +37,13 @@ jobs:
           cache: "pip"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
+        shell: bash
+        env:
+          PIPX_HOME: ${{ runner.temp }}/sapo-poetry
+          PIPX_BIN_DIR: ${{ runner.temp }}/sapo-poetry-bin
+        run: |
+          pipx install --python "$(python -c 'import sys; print(sys.executable)')" "poetry==$POETRY_VERSION"
+          printf '%s\n' "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: poetry install --no-interaction
@@ -69,7 +73,7 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         id: setup-python
@@ -79,12 +83,13 @@ jobs:
           cache: "pip"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
+        shell: bash
+        env:
+          PIPX_HOME: ${{ runner.temp }}/sapo-poetry
+          PIPX_BIN_DIR: ${{ runner.temp }}/sapo-poetry-bin
+        run: |
+          pipx install --python "$(python -c 'import sys; print(sys.executable)')" "poetry==$POETRY_VERSION"
+          printf '%s\n' "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Configure Poetry
         run: |
@@ -126,7 +131,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -135,12 +140,13 @@ jobs:
           cache: "pip"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
+        shell: bash
+        env:
+          PIPX_HOME: ${{ runner.temp }}/sapo-poetry
+          PIPX_BIN_DIR: ${{ runner.temp }}/sapo-poetry-bin
+        run: |
+          pipx install --python "$(python -c 'import sys; print(sys.executable)')" "poetry==$POETRY_VERSION"
+          printf '%s\n' "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: poetry install --no-interaction
@@ -164,7 +170,7 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -173,12 +179,13 @@ jobs:
           cache: "pip"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
+        shell: bash
+        env:
+          PIPX_HOME: ${{ runner.temp }}/sapo-poetry
+          PIPX_BIN_DIR: ${{ runner.temp }}/sapo-poetry-bin
+        run: |
+          pipx install --python "$(python -c 'import sys; print(sys.executable)')" "poetry==$POETRY_VERSION"
+          printf '%s\n' "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Configure Poetry
         run: |
