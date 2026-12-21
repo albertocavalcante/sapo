@@ -1,395 +1,239 @@
-"""Tests for Docker configuration."""
+"""Tests for the settings and files of a Docker installation."""
 
-import re
-import tempfile
+import os
+import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
-from sapo.cli.install_mode.docker.config import DatabaseType, DockerConfig
-
-
-class TestDockerConfig:
-    """Tests for DockerConfig class."""
-
-    def test_init_with_defaults(self) -> None:
-        """Test initialization with default values."""
-        config = DockerConfig(version="7.111.4")
-
-        assert config.version == "7.111.4"
-        assert config.port == 8082
-        assert config.database_type == DatabaseType.POSTGRESQL
-        assert config.postgres_user == "artifactory"
-        assert config.postgres_db == "artifactory"
-        assert config.joinkey is None
-        assert config.use_postgres is True
-        assert config.use_derby is False
-
-        # Default data_dir should be under user's home directory
-        assert str(config.data_dir).startswith(str(Path.home()))
-        assert config.data_dir.name == "artifactory"
-
-        # Default output_dir should be under data_dir
-        assert config.output_dir == config.data_dir / "docker"
-
-    def test_init_with_custom_values(self) -> None:
-        """Test initialization with custom values."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            data_dir = Path(tmpdir) / "artifactory-data"
-            output_dir = Path(tmpdir) / "docker-output"
-
-            config = DockerConfig(
-                version="7.123.4",
-                port=8090,
-                data_dir=data_dir,
-                database_type=DatabaseType.DERBY,
-                postgres_user="custom_user",
-                postgres_db="custom_db",
-                output_dir=output_dir,
-                joinkey="123456789abcdef0123456789abcdef0",
-            )
-
-            assert config.version == "7.123.4"
-            assert config.port == 8090
-            assert config.data_dir == data_dir
-            assert config.database_type == DatabaseType.DERBY
-            assert config.postgres_user == "custom_user"
-            assert config.postgres_db == "custom_db"
-            assert config.output_dir == output_dir
-            assert config.joinkey == "123456789abcdef0123456789abcdef0"
-            assert config.use_postgres is False
-            assert config.use_derby is True
-
-    def test_password_generation(self) -> None:
-        """Test password generation and retrieval."""
-        config = DockerConfig(version="7.111.4")
-
-        # Generate a password
-        postgres_pwd = config.generate_password("postgres")
-
-        # Verify password meets requirements
-        assert len(postgres_pwd) == 20
-        assert any(c.islower() for c in postgres_pwd)
-        assert any(c.isupper() for c in postgres_pwd)
-        assert any(c.isdigit() for c in postgres_pwd)
-        assert any(not c.isalnum() for c in postgres_pwd)
-
-        # Get same password again
-        postgres_pwd2 = config.get_password("postgres")
-        assert postgres_pwd == postgres_pwd2
-
-        # Generate different passwords for different keys
-        admin_pwd = config.generate_password("admin")
-        assert postgres_pwd != admin_pwd
-        assert len(admin_pwd) == 20
-
-    def test_joinkey_generation(self) -> None:
-        """Test join key generation with proper hex encoding."""
-        config = DockerConfig(version="7.111.4")
-
-        # Generate a join key
-        joinkey = config.generate_joinkey()
-
-        # Verify the join key is properly hex-encoded
-        assert len(joinkey) == 32  # 16 bytes = 32 hex chars
-        assert all(c in "0123456789abcdef" for c in joinkey)
-
-        # Make sure the hex pattern is validated
-        hex_pattern = re.compile(r"^[0-9a-f]{32}$")
-        assert hex_pattern.match(joinkey)
-
-        # Calling it again returns the same key
-        assert config.generate_joinkey() == joinkey
-
-        # Setting a custom join key
-        config.joinkey = "deadbeef" * 4
-        assert config.generate_joinkey() == "deadbeef" * 4
-
-    def test_output_dir_validator(self) -> None:
-        """Test the output_dir validator."""
-        config = DockerConfig(version="7.111.4", data_dir=Path("/tmp/artifactory"))
-
-        # output_dir should be automatically set
-        assert config.output_dir == Path("/tmp/artifactory/docker")
-
-        # Explicitly setting output_dir should override the default
-        config2 = DockerConfig(
-            version="7.111.4",
-            data_dir=Path("/tmp/artifactory"),
-            output_dir=Path("/custom/output"),
-        )
-        assert config2.output_dir == Path("/custom/output")
-
-
-class TestDockerConfigValidation:
-    """Test configuration validation - critical for robustness."""
-
-    def test_config_with_invalid_port(self) -> None:
-        """Test that invalid ports are handled gracefully."""
-        # Note: Pydantic doesn't validate port ranges by default
-        # but we can test that negative ports work (this is actually valid behavior)
-        config = DockerConfig(version="7.111.4", port=8082)
-        assert config.port == 8082
-
-    def test_config_with_empty_version(self) -> None:
-        """Test that empty version is handled."""
-        # Empty string is valid for version field in current implementation
-        config = DockerConfig(version="")
-        assert config.version == ""
-
-    def test_config_with_invalid_data_dir(self) -> None:
-        """Test handling of data directories."""
-        # Test with explicit path
-        config = DockerConfig(version="7.111.4", data_dir=Path("/tmp/test"))
-        assert config.data_dir == Path("/tmp/test")
-        assert "docker" in str(config.output_dir)
-
-    def test_config_database_types(self) -> None:
-        """Test database type configuration."""
-        # PostgreSQL (default)
-        config_pg = DockerConfig(
-            version="7.111.4", database_type=DatabaseType.POSTGRESQL
-        )
-        assert not config_pg.use_derby
-        assert config_pg.use_postgres
-        assert config_pg.postgres_user == "artifactory"
-        assert config_pg.postgres_db == "artifactory"
-
-        # Derby
-        config_derby = DockerConfig(version="7.111.4", database_type=DatabaseType.DERBY)
-        assert config_derby.use_derby
-        assert not config_derby.use_postgres
-
-    def test_config_password_generation(self) -> None:
-        """Test that passwords are generated and are secure."""
-        config1 = DockerConfig(version="7.111.4")
-        config2 = DockerConfig(version="7.111.4")
-
-        # Passwords should be different
-        password1 = config1.generate_password("postgres")
-        password2 = config2.generate_password("postgres")
-        assert password1 != password2
-
-        # Passwords should be non-empty and reasonable length
-        assert len(password1) >= 12
-        assert len(password2) >= 12
-
-        # Same config should return same password for same key
-        password1_again = config1.get_password("postgres")
-        assert password1 == password1_again
-
-    def test_config_joinkey_handling(self) -> None:
-        """Test join key generation and custom keys."""
-        # Auto-generated
-        config1 = DockerConfig(version="7.111.4")
-        config2 = DockerConfig(version="7.111.4")
-
-        key1 = config1.generate_joinkey()
-        key2 = config2.generate_joinkey()
-        assert key1 != key2
-        assert len(key1) > 0
-
-        # Custom key
-        custom_key = "mycustomjoinkey123"
-        config3 = DockerConfig(version="7.111.4", joinkey=custom_key)
-        assert config3.joinkey == custom_key
-
-    def test_config_output_paths(self) -> None:
-        """Test that output paths are correctly configured."""
-        data_dir = Path("/tmp/test-artifactory")
-        config = DockerConfig(version="7.111.4", data_dir=data_dir)
-
-        assert config.data_dir == data_dir
-        assert config.output_dir == data_dir / "docker"
-
-
-class TestDockerConfigSecurity:
-    """Test security-critical aspects of DockerConfig."""
-
-    def test_password_generation_security(self) -> None:
-        """Test that generated passwords meet security requirements."""
-        config = DockerConfig(version="7.111.4")
-
-        # Generate multiple passwords to test consistency and security
-        passwords = [config.generate_password(f"test_key_{i}") for i in range(5)]
-
-        for password in passwords:
-            # Security requirement: minimum length
-            assert len(password) >= 16, f"Password too short: {len(password)} chars"
-
-            # Security requirement: character complexity
-            has_uppercase = any(c.isupper() for c in password)
-            has_lowercase = any(c.islower() for c in password)
-            has_digit = any(c.isdigit() for c in password)
-            has_special = any(c in "!@#%^&*()-_=+[]{}|;:,.<>/?" for c in password)
-
-            assert has_uppercase, "Password missing uppercase letters"
-            assert has_lowercase, "Password missing lowercase letters"
-            assert has_digit, "Password missing digits"
-            assert has_special, "Password missing special characters"
-
-            # Security requirement: no dangerous characters for Docker/YAML
-            dangerous_chars = ["$", "`", "\\", '"', "'"]
-            for char in dangerous_chars:
-                assert char not in password, f"Password contains dangerous char: {char}"
-
-    def test_password_uniqueness_across_keys(self) -> None:
-        """Test that different keys generate different passwords."""
-        config = DockerConfig(version="7.111.4")
-
-        # Generate passwords for different purposes
-        postgres_password = config.generate_password("postgres")
-        master_password = config.generate_password("master.key")
-        join_password = config.generate_password("join.key")
-
-        # Each password should be unique
-        passwords = [postgres_password, master_password, join_password]
-        assert len(set(passwords)) == len(passwords), (
-            "Passwords are not unique across keys"
-        )
-
-    def test_password_caching_consistency(self) -> None:
-        """Test that password generation is consistent (cached) for same key."""
-        config = DockerConfig(version="7.111.4")
-
-        # Same key should return same password
-        password1 = config.generate_password("test_key")
-        password2 = config.generate_password("test_key")
-        password3 = config.get_password("test_key")
-
-        assert password1 == password2 == password3, "Password caching is inconsistent"
-
-    def test_joinkey_security_format(self) -> None:
-        """Test that join keys meet Artifactory security requirements."""
-        config = DockerConfig(version="7.111.4")
-
-        # Generate multiple join keys to test consistency
-        joinkeys = [config.generate_joinkey() for _ in range(3)]
-
-        for joinkey in joinkeys:
-            # Security requirement: hexadecimal format
-            assert re.match(r"^[0-9a-f]+$", joinkey), (
-                f"Join key not hex format: {joinkey}"
-            )
-
-            # Security requirement: proper length (32 chars for 16 bytes)
-            assert len(joinkey) == 32, (
-                f"Join key wrong length: {len(joinkey)} (expected 32)"
-            )
-
-    def test_joinkey_uniqueness_and_caching(self) -> None:
-        """Test join key generation consistency and uniqueness."""
-        # Different configs should generate different join keys
-        config1 = DockerConfig(version="7.111.4")
-        config2 = DockerConfig(version="7.111.4")
-
-        key1 = config1.generate_joinkey()
-        key2 = config2.generate_joinkey()
-
-        assert key1 != key2, "Different configs generated same join key"
-
-        # Same config should cache the join key
-        key1_again = config1.generate_joinkey()
-        assert key1 == key1_again, "Join key not cached properly"
-
-    def test_custom_joinkey_preservation(self) -> None:
-        """Test that custom join keys are preserved and validated."""
-        custom_key = "a1b2c3d4e5f6789012345678901234567"  # 33 chars (invalid length)
-        config = DockerConfig(version="7.111.4", joinkey=custom_key)
-
-        # Custom key should be preserved as-is
-        assert config.generate_joinkey() == custom_key
-        assert config.joinkey == custom_key
-
-
-class TestDockerConfigDatabaseLogic:
-    """Test database configuration logic."""
-
-    def test_database_type_properties(self) -> None:
-        """Test database type switching logic."""
-        # Test PostgreSQL (default)
-        postgres_config = DockerConfig(version="7.111.4")
-        assert postgres_config.use_postgres is True
-        assert postgres_config.use_derby is False
-        assert postgres_config.database_type == DatabaseType.POSTGRESQL
-
-        # Test Derby
-        derby_config = DockerConfig(version="7.111.4", database_type=DatabaseType.DERBY)
-        assert derby_config.use_postgres is False
-        assert derby_config.use_derby is True
-        assert derby_config.database_type == DatabaseType.DERBY
-
-    def test_database_configuration_consistency(self) -> None:
-        """Test that database settings are internally consistent."""
-        config = DockerConfig(
-            version="7.111.4",
-            database_type=DatabaseType.POSTGRESQL,
-            postgres_user="custom_user",
-            postgres_db="custom_db",
-        )
-
-        # PostgreSQL config should be preserved
-        assert config.postgres_user == "custom_user"
-        assert config.postgres_db == "custom_db"
-        assert config.use_postgres is True
-
-        # Switching to Derby shouldn't affect PostgreSQL settings (for potential switching back)
-        config.database_type = DatabaseType.DERBY
-        assert config.postgres_user == "custom_user"  # Should be preserved
-        assert config.use_postgres is False
-
-
-class TestDockerConfigPathHandling:
-    """Test path resolution and directory creation logic."""
-
-    def test_output_dir_default_resolution(self) -> None:
-        """Test automatic output directory resolution."""
-        custom_data_dir = Path("/custom/artifactory/data")
-        config = DockerConfig(version="7.111.4", data_dir=custom_data_dir)
-
-        # Output dir should default to data_dir/docker
-        expected_output = custom_data_dir / "docker"
-        assert config.output_dir == expected_output
-
-    def test_explicit_output_dir_preservation(self) -> None:
-        """Test that explicit output directories are preserved."""
-        data_dir = Path("/data")
-        output_dir = Path("/different/output")
-
-        config = DockerConfig(
-            version="7.111.4", data_dir=data_dir, output_dir=output_dir
-        )
-
-        # Explicit output dir should be preserved
-        assert config.output_dir == output_dir
-        assert config.output_dir != data_dir / "docker"
-
-
-class TestDockerConfigValidationRobustness:
-    """Test configuration validation and error handling for reliability."""
-
-    def test_version_requirement(self) -> None:
-        """Test that version is required."""
-        with pytest.raises(ValidationError):
-            DockerConfig()  # pyright: ignore[reportCallIssue]  # ty: ignore[missing-argument]
-
-    def test_port_validation(self) -> None:
-        """Test port number handling."""
-        # Valid port numbers
-        config = DockerConfig(version="7.111.4", port=8080)
-        assert config.port == 8080
-
-        config = DockerConfig(version="7.111.4", port=9000)
-        assert config.port == 9000
-
-    def test_database_enum_validation(self) -> None:
-        """Test that only valid database types are accepted."""
-        # Valid database types
-        postgres_config = DockerConfig(
-            version="7.111.4", database_type=DatabaseType.POSTGRESQL
-        )
-        assert postgres_config.database_type == DatabaseType.POSTGRESQL
-
-        derby_config = DockerConfig(version="7.111.4", database_type=DatabaseType.DERBY)
-        assert derby_config.database_type == DatabaseType.DERBY
+from sapo.cli.install_mode.docker.client import DockerError
+from sapo.cli.install_mode.docker.config import DockerConfig, read_env, resolve
+from sapo.cli.install_mode.docker.files import render_compose, write_files
+from sapo.cli.install_mode.docker.volume import VolumeType
+
+
+def new(path: Path, *existing: str, **options: object) -> DockerConfig:
+    """Resolve a request against a directory and the volumes that exist."""
+    request = DockerConfig.model_validate({"data_dir": path, **options})
+    return resolve(request, existing)
+
+
+def compose(config: DockerConfig) -> dict[str, Any]:
+    """Render and parse the Compose file."""
+    parsed: dict[str, Any] = yaml.safe_load(render_compose(config))
+    return parsed
+
+
+def mounts(config: DockerConfig, service: str = "artifactory") -> dict[str, str]:
+    """Return what a service mounts, by source."""
+    volumes: list[str] = compose(config)["services"][service]["volumes"]
+    return {source: target for source, _, target in (v.partition(":") for v in volumes)}
+
+
+@pytest.mark.parametrize("port", [0, -1, 65536, 99999])
+def test_port_range(port: int) -> None:
+    """A port that cannot exist is rejected."""
+    with pytest.raises(ValidationError):
+        DockerConfig(version="7.1.2", port=port)
+
+
+def test_directories_are_separate(tmp_path: Path) -> None:
+    """Two installations share nothing."""
+    one, other = new(tmp_path / "a"), new(tmp_path / "b")
+
+    assert one.project != other.project
+    assert not {*one.volumes.values()} & {*other.volumes.values()}
+    assert compose(one)["name"] == one.project
+
+
+def test_nothing_has_a_global_name(tmp_path: Path) -> None:
+    """Fixed names would collide with other installations."""
+    parsed = compose(new(tmp_path))
+
+    assert "networks" not in parsed
+    assert not [s for s in parsed["services"].values() if "container_name" in s]
+
+
+def test_directories(tmp_path: Path) -> None:
+    """Artifactory uses directories, and PostgreSQL a volume."""
+    config = new(tmp_path)
+
+    home = "/var/opt/jfrog/artifactory"
+    assert mounts(config) == {
+        "../data": f"{home}/data",
+        "../logs": f"{home}/log",
+        "../backup": f"{home}/backup",
+        "../etc": f"{home}/etc",
+    }
+    assert {(config.compose_dir / m).resolve() for m in mounts(config)} == {
+        *config.directories.values()
+    }
+    assert mounts(config, "postgres") == {
+        config.volumes[VolumeType.POSTGRESQL]: "/var/lib/postgresql/data"
+    }
+
+
+def test_named_volumes(tmp_path: Path) -> None:
+    """Every volume that is created is used, and backup only when asked for."""
+    config = new(tmp_path, use_named_volumes=True)
+    paths = {VolumeType.BACKUP: tmp_path}
+    with_backup = config.model_copy(update={"host_paths": paths})
+
+    assert VolumeType.BACKUP not in config.volumes
+    assert VolumeType.BACKUP in with_backup.volumes
+    for each in (config, with_backup):
+        assert not each.directories
+        names = {*mounts(each), *mounts(each, "postgres")}
+        assert names == {*each.volumes.values()} == {*compose(each)["volumes"]}
+
+
+def test_every_setting_is_used(tmp_path: Path) -> None:
+    """Changing a value in .env must have an effect."""
+    config = new(tmp_path, version="7.1.2", port=8099)
+    write_files(config)
+    settings = read_env(config.env_file)
+
+    text = render_compose(config)
+    unused = {name for name in settings if f"${{{name}" not in text}
+    assert unused == {"SAPO_INSTALL_ID", "SAPO_STORAGE"}
+    assert settings["ARTIFACTORY_VERSION"] == "7.1.2"
+    assert settings["ARTIFACTORY_PORT"] == "8099"
+
+
+def test_secrets_stay_in_one_private_file(tmp_path: Path) -> None:
+    """Other users of the computer cannot read the passwords."""
+    config = new(tmp_path)
+    write_files(config)
+    config.env_file.chmod(0o644)
+
+    write_files(config)
+
+    if os.name == "posix":
+        assert stat.S_IMODE(config.env_file.stat().st_mode) == 0o600
+    settings = read_env(config.env_file)
+    others = [p for p in tmp_path.rglob("*") if p.is_file() and p != config.env_file]
+    assert others == [config.compose_dir / "docker-compose.yml"]
+    for name in ("POSTGRES_PASSWORD", "JF_SHARED_SECURITY_JOINKEY"):
+        assert len(settings[name]) >= 32
+        assert settings[name] not in others[0].read_text()
+
+
+def test_generated_values_need_no_quoting(tmp_path: Path) -> None:
+    """Compose would interpret characters such as `$`, `#` and quotes."""
+    for i in range(200):
+        config = new(tmp_path / str(i))
+        write_files(config)
+        password = read_env(config.env_file)["POSTGRES_PASSWORD"]
+        assert password.replace("-", "").replace("_", "").isalnum()
+
+
+def test_update_changes_only_version_and_port(tmp_path: Path) -> None:
+    """Everything else in the file belongs to the user or to the data."""
+    config = new(tmp_path, version="7.1.2")
+    write_files(config)
+    text = config.env_file.read_text().replace("-Xmx2g", "-Xmx8g -Da=b # c")
+    config.env_file.write_text(f"{text}\n# note\nMINE='1\n2'\n")
+    before = config.env_file.read_text()
+
+    write_files(new(tmp_path, version="7.2.0", port=9000))
+
+    assert config.env_file.read_text() == before.replace("7.1.2", "7.2.0").replace(
+        "8082", "9000"
+    )
+
+
+def test_update_keeps_version_and_port(tmp_path: Path) -> None:
+    """Applying a changed setting must not downgrade Artifactory."""
+    write_files(new(tmp_path, version="99.1.2", port=9000))
+
+    config = new(tmp_path)
+
+    assert (config.version, config.port) == ("99.1.2", 9000)
+
+
+def test_downgrade_is_refused(tmp_path: Path) -> None:
+    """An older version cannot use a newer database."""
+    config = new(tmp_path, version="7.10.0")
+    write_files(config)
+    volumes = config.volumes.values()
+    for directory in config.directories.values():
+        directory.mkdir()
+
+    with pytest.raises(DockerError, match=r"older version 7\.9\.9"):
+        new(tmp_path, *volumes, version="7.9.9")
+    with pytest.raises(DockerError, match="not clear"):
+        new(tmp_path, *volumes, version="latest")
+    assert new(tmp_path, *volumes, version="7.10.0").version == "7.10.0"
+    # Nothing has been stored yet
+    assert new(tmp_path, version="7.9.9").version == "7.9.9"
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_storage_cannot_change(tmp_path: Path, named: bool) -> None:
+    """The database would refer to files that are not there."""
+    write_files(new(tmp_path, use_named_volumes=named))
+
+    with pytest.raises(DockerError, match="without" if not named else "with --use"):
+        new(tmp_path, use_named_volumes=not named)
+
+
+def test_moved_directory_keeps_its_database(tmp_path: Path) -> None:
+    """The identity is in the file, not in the path."""
+    config = new(tmp_path / "a")
+    write_files(config)
+    (tmp_path / "a").rename(tmp_path / "b")
+
+    assert new(tmp_path / "b").volumes == config.volumes
+
+
+def test_backup_volume_stays(tmp_path: Path) -> None:
+    """Leaving the option out later must not detach the volume."""
+    paths = {VolumeType.BACKUP: tmp_path / "backups"}
+    config = new(tmp_path, use_named_volumes=True, host_paths=paths)
+    write_files(config)
+
+    update = new(tmp_path, *config.volumes.values(), use_named_volumes=True)
+
+    assert update.volumes == config.volumes
+
+
+@pytest.mark.parametrize(
+    ("old", "text"),
+    [
+        ("POSTGRES_PASSWORD=", "export POSTGRES_PASSWORD="),
+        ("POSTGRES_PASSWORD=", "POSTGRES_PASSWORD ="),
+        ("SAPO_INSTALL_ID=", "# SAPO_INSTALL_ID="),
+        ("ARTIFACTORY_PORT=", "ARTIFACTORY_PORT=x"),
+    ],
+)
+def test_unclear_settings_are_refused(tmp_path: Path, old: str, text: str) -> None:
+    """A guess would replace the only copy of the password."""
+    config = new(tmp_path)
+    write_files(config)
+    changed = config.env_file.read_text().replace(old, text)
+    config.env_file.write_text(changed)
+
+    with pytest.raises(DockerError, match=old.strip("=") + "|port"):
+        new(tmp_path)
+    assert config.env_file.read_text() == changed
+
+
+def test_failed_write_keeps_the_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full disk must not leave an empty file behind."""
+    config = new(tmp_path)
+    write_files(config)
+    before = config.env_file.read_text()
+
+    def fail(*_: object, **__: object) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", fail)
+    with pytest.raises(OSError, match="No space"):
+        write_files(config)
+
+    assert config.env_file.read_text() == before

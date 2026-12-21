@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from collections.abc import Collection
 from itertools import pairwise
 from pathlib import Path
 from typing import override
@@ -16,8 +17,14 @@ class FakeDocker(DockerClient):
     def __init__(self, root: Path) -> None:
         self.root = root
         self.labels: dict[str, dict[str, str] | None] = {}
+        self.options: dict[str, dict[str, str]] = {}
         self.calls: list[tuple[str, ...]] = []
         self.skip_scripts = False
+        self.hidden: set[str] = set()
+        """Environment variables withheld from the last command."""
+        self.project_dirs: dict[str, Path] = {}
+        """Directory that each Compose project was started from."""
+        self.images: set[str] = set()
         self.failures: dict[str, str] = {}
         """Error message by a string that the failing command contains."""
 
@@ -35,9 +42,12 @@ class FakeDocker(DockerClient):
         return {p.name: p.read_text() for p in (self.root / name).iterdir()}
 
     @override
-    def run(self, *args: str, cwd: Path | None = None) -> str:
+    def run(
+        self, *args: str, cwd: Path | None = None, hide_env: Collection[str] = ()
+    ) -> str:
         """Run a Docker command against the directories."""
         self.calls.append(args)
+        self.hidden = {*hide_env}
         for text, message in self.failures.items():
             if text in " ".join(args):
                 raise DockerError(message)
@@ -46,14 +56,37 @@ class FakeDocker(DockerClient):
                 return self._run_volume(action, rest)
             case ["run", "--rm", *rest]:
                 return self._run_container(rest)
-            case ["compose", *_]:
-                assert cwd is not None
-                assert (cwd / "docker-compose.yml").exists()
-                return ""
-            case ["rm" | "network", *_]:
-                raise DockerError("no such object")
+            case ["compose" | "ps", *rest]:
+                return self._run_compose(args[0], rest, cwd)
+            case ["image" | "pull", *rest]:
+                return self._run_image(args[0], rest[-1])
             case _:
                 raise AssertionError(f"Unexpected docker command: {args}")
+
+    def _run_compose(self, command: str, args: list[str], cwd: Path | None) -> str:
+        match command, args:
+            case "compose", ["version"]:
+                return "Docker Compose version v5"
+            case "compose", _:
+                assert cwd is not None
+                compose = (cwd / "docker-compose.yml").read_text()
+                [project] = re.findall(r"^name: (.+)$", compose, re.MULTILINE)
+                # Compose does not touch containers whose settings are the same
+                if project not in self.project_dirs or "--force-recreate" in args:
+                    self.project_dirs[project] = cwd
+                return ""
+            case _:
+                return "".join(
+                    f"{project}\t{directory}\n" * 2
+                    for project, directory in self.project_dirs.items()
+                )
+
+    def _run_image(self, command: str, image: str) -> str:
+        if command == "pull":
+            self.images.add(image)
+        elif image not in self.images:
+            raise DockerError(f"no such image: {image}")
+        return image
 
     def _run_volume(self, action: str, args: list[str]) -> str:
         match action, args:
@@ -65,10 +98,9 @@ class FakeDocker(DockerClient):
             case "create", [name, *options]:
                 if name not in self.labels:
                     self.add_volume(name)
-                    self.labels[name] = dict(
-                        value.split("=", 1)
-                        for flag, value in pairwise(options)
-                        if flag == "--label"
+                    self.labels[name], self.options[name] = (
+                        dict(v.split("=", 1) for f, v in pairwise(options) if f == flag)
+                        for flag in ("--label", "--opt")
                     )
                 return name
             case "rm", [*_, name]:
@@ -87,10 +119,14 @@ class FakeDocker(DockerClient):
             "Driver": "local",
             "Mountpoint": f"/var/lib/docker/volumes/{name}/_data",
             "Labels": self.labels[name],
+            "Options": self.options.get(name),
             "Scope": "local",
         }
 
     def _run_container(self, args: list[str]) -> str:
+        assert args[0] in {"-v", "--user"}
+        if args[0] == "--user":
+            args = args[2:]
         mounts: dict[str, str] = {}
         while args[0] == "-v":
             source, target = args[1].rsplit(":", 1)

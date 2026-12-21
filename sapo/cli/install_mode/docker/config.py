@@ -1,120 +1,219 @@
-"""Docker configuration models for Artifactory."""
+"""What to install, and how that relates to an earlier installation."""
 
 import secrets
-import string
-from enum import StrEnum
+from collections.abc import Collection
 from pathlib import Path
-from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+import semver
+from pydantic import BaseModel, Field, ValidationError
 
+from sapo.cli.install_mode import DEFAULT_VERSION
 
-class DatabaseType(StrEnum):
-    """Database types supported by Artifactory."""
+from .client import DockerError
+from .volume import VolumeType
 
-    POSTGRESQL = "postgresql"
-    DERBY = "derby"
+# Where the Artifactory image keeps each kind of data. PostgreSQL has its own image.
+CONTAINER_PATHS = {
+    VolumeType.DATA: "/var/opt/jfrog/artifactory/data",
+    VolumeType.LOGS: "/var/opt/jfrog/artifactory/log",
+    VolumeType.BACKUP: "/var/opt/jfrog/artifactory/backup",
+    VolumeType.ETC: "/var/opt/jfrog/artifactory/etc",
+}
+DEFAULT_PORT = 8082
+
+# Settings that belong to the data. Another value would lock Artifactory out.
+KEPT_SETTINGS = (
+    "SAPO_INSTALL_ID",
+    "SAPO_STORAGE",
+    "ARTIFACTORY_VERSION",
+    "ARTIFACTORY_PORT",
+    "JF_SHARED_SECURITY_JOINKEY",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_DB",
+)
 
 
 class DockerConfig(BaseModel):
-    """Docker deployment configuration.
+    """What to install, and where."""
 
-    Attributes:
-        version: Artifactory version
-        port: HTTP port
-        data_dir: Data directory
-        database_type: Type of database to use
-        postgres_user: PostgreSQL username
-        postgres_db: PostgreSQL database name
-        output_dir: Output directory for generated files
-        joinkey: Security join key for Artifactory
-    """
-
-    version: str
-    port: int = Field(default=8082)
+    version: str = DEFAULT_VERSION
+    port: int = Field(default=DEFAULT_PORT, ge=1, le=65535)
     data_dir: Path = Field(default=Path.home() / ".jfrog" / "artifactory")
-    database_type: DatabaseType = Field(default=DatabaseType.POSTGRESQL)
-    postgres_user: str = Field(default="artifactory")
-    postgres_db: str = Field(default="artifactory")
-    output_dir: Path | None = Field(default=None)
-    joinkey: str | None = Field(default=None)
-    _passwords: dict[str, str] = {}
-
-    @model_validator(mode="after")
-    def set_default_output_dir(self) -> Self:
-        """Set default output_dir based on data_dir if not provided."""
-        if self.output_dir is None:
-            self.output_dir = self.data_dir / "docker"
-        return self
-
-    def generate_password(self, key: str) -> str:
-        """Generate a secure random password and store it.
-
-        Args:
-            key: Identifier for the password
-
-        Returns:
-            str: The generated password
-        """
-        if key not in self._passwords:
-            # Generate a strong password with Docker/YAML-safe characters
-            letters = string.ascii_letters
-            digits = string.digits
-            # Use only Docker/YAML-safe special characters
-            # Avoiding YAML-problematic chars: #, :, [, ], {, }, , and /
-            special_chars = "!@%^&*()-_=+.<>|;"
-            charset = letters + digits + special_chars
-
-            # Start with a base of minimum required characters (one of each type)
-            base_password = [
-                secrets.choice(string.ascii_uppercase),  # at least one uppercase letter
-                secrets.choice(string.ascii_lowercase),  # at least one lowercase letter
-                secrets.choice(digits),  # at least one digit
-                secrets.choice(special_chars),  # at least one special
-            ]
-
-            # Fill the rest randomly from all chars (16 more to get 20 total)
-            remaining_chars = [secrets.choice(charset) for _ in range(16)]
-
-            # Combine and shuffle the full password
-            password_chars = base_password + remaining_chars
-            secrets.SystemRandom().shuffle(password_chars)
-
-            # Convert to string and store
-            self._passwords[key] = "".join(password_chars)
-        return self._passwords[key]
-
-    def get_password(self, key: str) -> str:
-        """Retrieve a previously generated password.
-
-        Args:
-            key: Identifier for the password
-
-        Returns:
-            str: The stored password
-        """
-        if key not in self._passwords:
-            return self.generate_password(key)
-        return self._passwords[key]
-
-    def generate_joinkey(self) -> str:
-        """Generate a secure join key for Artifactory.
-
-        Returns:
-            str: A secure hex-encoded join key
-        """
-        if not self.joinkey:
-            # Generate a hexadecimal join key (required by Artifactory)
-            # Use secrets.token_hex to generate a secure hex string
-            self.joinkey = secrets.token_hex(16)  # 32 characters of hex (16 bytes)
-        return self.joinkey
+    install_id: str = Field(default="", description="Set by `resolve`")
+    use_named_volumes: bool = False
+    has_backup_volume: bool = False
+    volume_driver: str | None = None
+    volume_sizes: dict[VolumeType, str] = {}
+    host_paths: dict[VolumeType, Path] = {}
 
     @property
-    def use_derby(self) -> bool:
-        """Check if Derby database is being used."""
-        return self.database_type == DatabaseType.DERBY
+    def compose_dir(self) -> Path:
+        """Directory of the generated files."""
+        return self.data_dir / "docker"
 
     @property
-    def use_postgres(self) -> bool:
-        """Check if PostgreSQL database is being used."""
-        return self.database_type == DatabaseType.POSTGRESQL
+    def env_file(self) -> Path:
+        """File with the settings and passwords."""
+        return self.compose_dir / ".env"
+
+    @property
+    def image(self) -> str:
+        """Artifactory image to run."""
+        return f"releases-docker.jfrog.io/jfrog/artifactory-oss:{self.version}"
+
+    @property
+    def project(self) -> str:
+        """Compose project, which separates installations from each other."""
+        return f"artifactory-{self.install_id}"
+
+    @property
+    def storage(self) -> str:
+        """How the data is stored. This cannot change later."""
+        return "volumes" if self.use_named_volumes else "directories"
+
+    @property
+    def volumes(self) -> dict[VolumeType, str]:
+        """Docker volumes by type. PostgreSQL always uses one."""
+        types = {VolumeType.POSTGRESQL}
+        if self.use_named_volumes:
+            # The backup volume is optional
+            types = set(VolumeType)
+            wanted = {*self.volume_sizes, *self.host_paths}
+            if not self.has_backup_volume and VolumeType.BACKUP not in wanted:
+                types.remove(VolumeType.BACKUP)
+        return {t: f"artifactory_{t.value}_{self.install_id}" for t in sorted(types)}
+
+    @property
+    def directories(self) -> dict[VolumeType, Path]:
+        """Host directories to mount by type, when not using named volumes."""
+        if self.use_named_volumes:
+            return {}
+        return {t: self.data_dir.resolve() / t.value for t in CONTAINER_PATHS}
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Read the `NAME=value` lines of a `.env` file, if it exists."""
+    if not path.exists():
+        return {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    pairs = [line.partition("=") for line in lines]
+    return {name: value for name, sep, value in pairs if sep and name.isidentifier()}
+
+
+def _check_not_older(version: str, installed: str) -> None:
+    """Refuse a version that may not be able to read the database."""
+    if version == installed:
+        return
+    try:
+        older = semver.Version.parse(version) < semver.Version.parse(installed)
+    except ValueError as e:  # a tag such as `latest`
+        raise DockerError(
+            f"Artifactory {installed} is installed, and it is not clear whether "
+            f"{version} is newer. Use versions such as {DEFAULT_VERSION}"
+        ) from e
+    if older:
+        raise DockerError(
+            f"Artifactory {installed} is installed, and its database does not work "
+            f"with the older version {version}. If {installed} never started, set "
+            "ARTIFACTORY_VERSION in .env back to the version that did"
+        )
+
+
+def _check_unused(config: DockerConfig, volumes: Collection[str]) -> None:
+    """Refuse new storage that already has files in it.
+
+    The containers take over the directories that they get, so those must not
+    contain anything. Old Artifactory data does not fit a new database either.
+    """
+    database = config.volumes[VolumeType.POSTGRESQL]
+    names = config.volumes
+    new = [path for t, path in config.host_paths.items() if names[t] not in volumes]
+    if database not in volumes:
+        if left := sorted({*names.values()} & {*volumes}):
+            raise DockerError(
+                f"The database volume {database} is missing, but other volumes of "
+                f"this installation exist: {', '.join(left)}. Restore the database, "
+                "or use another --destination"
+            )
+        new += config.directories.values()
+    for path in new:
+        files = {p.name for p in path.iterdir()} if path.exists() else set[str]()
+        if path != config.host_paths.get(VolumeType.POSTGRESQL):
+            files.discard(".DS_Store")  # PostgreSQL does not accept it
+        if files:
+            raise DockerError(
+                f"{path} is not empty, and its files do not belong to the database of "
+                "this installation. Use an empty directory, such as a new one in it"
+            )
+
+
+def _check_complete(config: DockerConfig, volumes: Collection[str]) -> None:
+    """Refuse to put empty storage next to a database that refers to files."""
+    for volume_type in (VolumeType.DATA, VolumeType.ETC):
+        directory = config.directories.get(volume_type)
+        is_there = (
+            directory.exists() if directory else config.volumes[volume_type] in volumes
+        )
+        if not is_there:
+            raise DockerError(
+                f"{directory or config.volumes[volume_type]} is missing, but the "
+                "database of this installation exists. Restore it from a backup, or "
+                "use another --destination"
+            )
+
+
+def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
+    """Continue the installation in this directory, or start a new one.
+
+    Args:
+        config: The requested installation
+        volumes: Names of the volumes that exist
+
+    Raises:
+        DockerError: If the request does not fit the existing data
+        OSError: If a directory cannot be read
+    """
+    path = config.env_file
+    if not path.exists():
+        if any(config.compose_dir.glob("docker-compose.y*ml")):
+            raise DockerError(
+                f"{path}, which holds the password of the database, is missing. "
+                "Restore that file, or use another --destination"
+            )
+        # Not derived from the directory, which may be moved and then used again
+        config = config.model_copy(update={"install_id": secrets.token_hex(4)})
+        _check_unused(config, volumes)
+        return config
+
+    env = read_env(path)
+    if missing := [name for name in KEPT_SETTINGS if not env.get(name)]:
+        raise DockerError(
+            f"{path} does not set {', '.join(missing)}. It was changed, or written by "
+            "an older version of sapo, whose installations cannot be updated. Use "
+            f"another --destination, or delete {config.compose_dir} if Artifactory "
+            "never ran from it"
+        )
+    installed = {
+        "install_id": env["SAPO_INSTALL_ID"],
+        "version": env["ARTIFACTORY_VERSION"],
+        "port": env["ARTIFACTORY_PORT"],
+    }
+    asked = config.model_dump(include=config.model_fields_set & {"version", "port"})
+    try:
+        config = DockerConfig.model_validate(config.model_dump() | installed | asked)
+    except ValidationError as e:
+        raise DockerError(f"{path} has a value that cannot be used: {e}") from e
+    if env["SAPO_STORAGE"] != config.storage:
+        change = "without" if config.use_named_volumes else "with"
+        raise DockerError(
+            f"The installation in {config.data_dir} keeps its data in "
+            f"{env['SAPO_STORAGE']}. Run this command {change} --use-volumes"
+        )
+    backup = f"artifactory_{VolumeType.BACKUP}_{config.install_id}"
+    config = config.model_copy(update={"has_backup_volume": backup in volumes})
+    if config.volumes[VolumeType.POSTGRESQL] in volumes:
+        _check_not_older(config.version, env["ARTIFACTORY_VERSION"])
+        _check_complete(config, volumes)
+    _check_unused(config, volumes)
+    return config

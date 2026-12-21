@@ -25,11 +25,10 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from .client import DockerClient, DockerError
+from .client import HELPER_IMAGE, DockerClient, DockerError
 
 BYTES_PER_UNIT = 1024
 LABEL_PREFIX = "com.jfrog.artifactory"
-HELPER_IMAGE = "alpine"
 
 # Helper container scripts. File names arrive as "$1", never as script text.
 BACKUP_SCRIPT = 'tar {flags} "/backup/$1" --exclude ./.sapo-restore -C /source .'
@@ -72,18 +71,21 @@ VOLUME_PURPOSES = {
     VolumeType.ETC: "Artifactory configuration",
 }
 
-DEFAULT_SIZES: Mapping[str, dict[str, str]] = {
-    VolumeType.DATA: {"size": "10G"},
-    VolumeType.LOGS: {"size": "3G"},
-    VolumeType.BACKUP: {"size": "20G"},
-    VolumeType.POSTGRESQL: {"size": "15G"},
-    VolumeType.ETC: {"size": "1G"},
+DEFAULT_SIZES: Mapping[VolumeType, str] = {
+    VolumeType.DATA: "10G",
+    VolumeType.LOGS: "3G",
+    VolumeType.BACKUP: "20G",
+    VolumeType.POSTGRESQL: "15G",
+    VolumeType.ETC: "1G",
 }
 
 
 def _none_to_empty(value: object) -> object:
-    """Docker reports a volume without labels as `null`."""
+    """Docker reports a volume without labels or options as `null`."""
     return {} if value is None else value
+
+
+type _Settings = Annotated[dict[str, str], BeforeValidator(_none_to_empty)]
 
 
 class Volume(BaseModel):
@@ -94,9 +96,8 @@ class Volume(BaseModel):
     name: str = Field(alias="Name")
     driver: str = Field(alias="Driver")
     mountpoint: str = Field(alias="Mountpoint")
-    labels: Annotated[dict[str, str], BeforeValidator(_none_to_empty)] = Field(
-        alias="Labels", default_factory=dict
-    )
+    labels: _Settings = Field(alias="Labels", default_factory=dict)
+    options: _Settings = Field(alias="Options", default_factory=dict)
 
 
 _VOLUMES = TypeAdapter(list[Volume])
@@ -160,7 +161,8 @@ class VolumeManager:
     def _volume_name(self, volume_type: VolumeType, suffix: str) -> str:
         return f"{self.volume_prefix}_{volume_type.value}_{suffix}"
 
-    def _names(self) -> list[str]:
+    def names(self) -> list[str]:
+        """List the names of all Artifactory volumes."""
         return self.docker.run(
             "volume", "ls", "--quiet", "--filter", f"name={self.volume_prefix}"
         ).split()
@@ -176,7 +178,7 @@ class VolumeManager:
 
     def list_volumes(self) -> list[Volume]:
         """List all Artifactory volumes."""
-        names = self._names()
+        names = self.names()
         return self._inspect(*names) if names else []
 
     def create_volume(
@@ -260,19 +262,6 @@ class VolumeManager:
                 f"[yellow]Could not remove volume {volume_name}: {escape(str(e))}[/]"
             )
 
-    def _run_script(self, script: str, *args: str, mounts: Mapping[str, str]) -> str:
-        """Run a shell script in a helper container.
-
-        Args:
-            script: Script to run
-            args: Values available to the script as "$1", "$2" and so on
-            mounts: Container path for each volume name or absolute host path
-        """
-        volumes = [arg for item in mounts.items() for arg in ("-v", ":".join(item))]
-        return self.docker.run(
-            "run", "--rm", *volumes, HELPER_IMAGE, "sh", "-c", script, "sh", *args
-        )
-
     def backup_volume(
         self, volume_name: str, backup_path: Path, compress: bool = False
     ) -> Path:
@@ -312,7 +301,7 @@ class VolumeManager:
         backup_file = backup_path / f"{stem}.tar{'.gz' if compress else ''}"
 
         with self.console.status(f"Backing up {volume_name}..."):
-            self._run_script(
+            self.docker.run_script(
                 BACKUP_SCRIPT.format(flags="-czf" if compress else "-cf"),
                 backup_file.name,
                 mounts={volume_name: "/source", str(backup_path): "/backup"},
@@ -341,7 +330,7 @@ class VolumeManager:
 
         gzip = "z" if backup_file.suffix in {".gz", ".tgz"} else ""
         with self.console.status(f"Restoring to {volume_name}..."):
-            self._run_script(
+            self.docker.run_script(
                 RESTORE_SCRIPT.format(flags=f"-x{gzip}pf"),
                 backup_file.name,
                 mounts={volume_name: "/target", str(backup_file.parent): "/backup"},
@@ -421,16 +410,34 @@ class VolumeManager:
             )
         self.console.print(table)
 
+    def _check_unchanged(
+        self, volume: Volume, driver: str | None, size: str | None, path: Path | None
+    ) -> None:
+        """Refuse options that an existing volume would silently ignore."""
+        requested = {
+            "driver": (driver, volume.driver),
+            "size": (size, volume.options.get("size")),
+            "directory": (
+                path and str(path.absolute()),
+                volume.options.get("device"),
+            ),
+        }
+        for name, (new, old) in requested.items():
+            if new and new != old:
+                raise DockerError(
+                    f"Volume {volume.name} already exists with {name} {old or 'unset'}, "
+                    f"so it cannot get {new}"
+                )
+
     def create_volume_set(
         self,
         name_suffix: str | None = None,
         driver: str | None = None,
-        size_opts: Mapping[str, dict[str, str]] | None = None,
-        host_paths: Mapping[str, Path] | None = None,
-        artifactory_version: str | None = None,
+        sizes: Mapping[VolumeType, str] | None = None,
+        host_paths: Mapping[VolumeType, Path] | None = None,
         volume_types: Iterable[VolumeType] = VolumeType,
     ) -> dict[VolumeType, str]:
-        """Create a complete set of volumes for Artifactory.
+        """Create the volumes for Artifactory that do not exist yet.
 
         If one cannot be created, the new ones are removed again. Volumes that
         existed before are never removed.
@@ -438,42 +445,44 @@ class VolumeManager:
         Args:
             name_suffix: Optional suffix for volume names
             driver: Docker volume driver
-            size_opts: Size options by volume type (e.g. {"data": {"size": "10G"}})
+            sizes: Size by volume type, for drivers other than `local`
             host_paths: Optional host path by volume type
-            artifactory_version: Optional Artifactory version for labeling
             volume_types: Types of volume to create
 
         Returns:
             Dict[VolumeType, str]: Map of volume types to volume names
         """
         name_suffix = name_suffix or _timestamp()
-        size_opts = size_opts or DEFAULT_SIZES
-        labels = {f"{LABEL_PREFIX}.install-timestamp": _now().isoformat()}
-        display_suffix = ""
-        if artifactory_version:
-            labels[f"{LABEL_PREFIX}.version"] = artifactory_version
-            display_suffix = f" ({artifactory_version})"
+        host_paths = host_paths or {}
+        sizes = sizes or {}
+        volumes = {t: self._volume_name(t, name_suffix) for t in volume_types}
+        existing = {v.name: v for v in self.list_volumes()}
+        for volume_type, name in volumes.items():
+            if volume := existing.get(name):
+                self._check_unchanged(
+                    volume, driver, sizes.get(volume_type), host_paths.get(volume_type)
+                )
 
-        existing = set(self._names())
-        volumes: dict[VolumeType, str] = {}
+        # The local driver does not support sizes
+        all_sizes = {} if driver in {None, "local"} else {**DEFAULT_SIZES, **sizes}
+        created: list[str] = []
         try:
-            for volume_type in volume_types:
-                volumes[volume_type] = self.create_volume(
+            for volume_type, name in volumes.items():
+                if name in existing:
+                    self.console.print(f"Using existing volume: {name}")
+                    continue
+                size = all_sizes.get(volume_type)
+                self.create_volume(
                     volume_type,
                     name_suffix,
                     driver=driver,
-                    # The local driver does not support sizes
-                    driver_opts=(
-                        size_opts.get(volume_type)
-                        if driver and driver != "local"
-                        else None
-                    ),
-                    labels=labels,
-                    host_path=(host_paths or {}).get(volume_type),
-                    display_name=f"Artifactory {volume_type.value}{display_suffix}",
+                    driver_opts={"size": size} if size else None,
+                    host_path=host_paths.get(volume_type),
+                    display_name=f"Artifactory {volume_type.value}",
                 )
-        except (DockerError, OSError):
-            for name in set(volumes.values()) - existing:
+                created.append(name)
+        except BaseException:  # also Ctrl+C
+            for name in created:
                 self._discard(name)
             raise
         return volumes
@@ -532,7 +541,7 @@ class VolumeManager:
         """
         source_path = source_path.absolute()
         name_suffix = name_suffix or f"imported_{_timestamp()}"
-        if self._volume_name(volume_type, name_suffix) in self._names():
+        if self._volume_name(volume_type, name_suffix) in self.names():
             raise DockerError(f"A {volume_type} volume named {name_suffix} exists")
         name = self.create_volume(
             volume_type,
@@ -546,7 +555,7 @@ class VolumeManager:
         )
         try:
             with self.console.status(f"Importing {escape(str(source_path))}..."):
-                self._run_script(
+                self.docker.run_script(
                     "cp -a /source/. /target/",
                     mounts={name: "/target", str(source_path): "/source"},
                 )
@@ -561,7 +570,7 @@ class VolumeManager:
         # `docker run -v` would silently create a missing volume
         self._inspect(volume_name)
 
-        output = self._run_script(USAGE_SCRIPT, mounts={volume_name: "/volume"})
+        output = self.docker.run_script(USAGE_SCRIPT, mounts={volume_name: "/volume"})
         usage: dict[str, str] = {}
         for line in output.splitlines():
             match line.split(maxsplit=1):

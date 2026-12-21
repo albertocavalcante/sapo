@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sapo.cli.artifactory import ArtifactoryConfig
-from sapo.cli.cli import app
+from sapo.cli.cli import DEFAULT_VERSION, app
 from sapo.cli.platform import Platform
 
 runner = CliRunner()
@@ -72,10 +72,12 @@ def test_info_command(mock_show_info: mock.MagicMock) -> None:
     # Verify the config passed to show_info
     config_arg = mock_show_info.call_args[0][0]
     assert isinstance(config_arg, ArtifactoryConfig)
-    assert config_arg.version == "7.111.9"  # Updated default value
+    assert config_arg.version == DEFAULT_VERSION
 
 
-@pytest.mark.parametrize("command", [["install", "-y"], ["info"]])
+@pytest.mark.parametrize(
+    "command", [["install", "-y"], ["install", "-y", "--mode", "docker"], ["info"]]
+)
 def test_bad_version_is_a_clean_error(command: list[str]) -> None:
     result = runner.invoke(app, [*command, "--version", "1.0"])
     assert result.exit_code == 2

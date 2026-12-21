@@ -1,8 +1,4 @@
-"""Docker-based installation mode for Artifactory.
-
-This module handles Docker-based installation of Artifactory OSS,
-generating the necessary docker-compose.yml and system.yaml files.
-"""
+"""Installs Artifactory with Docker Compose."""
 
 import shlex
 from collections.abc import Mapping
@@ -13,227 +9,242 @@ from rich.console import Console
 from rich.markup import escape
 
 from .client import DockerClient, DockerError
-from .config import DatabaseType, DockerConfig
-from .container import DockerContainerManager
-from .files import DockerFileManager
-from .volume import DEFAULT_SIZES, VolumeManager, VolumeType
+from .config import CONTAINER_PATHS, DockerConfig, read_env, resolve
+from .files import write_files
+from .volume import VolumeManager, VolumeType
 
-__all__ = [
-    "DatabaseType",
-    "DockerClient",
-    "DockerConfig",
-    "DockerContainerManager",
-    "DockerError",
-    "DockerFileManager",
-    "VolumeManager",
-    "VolumeType",
-    "install_docker",
-]
+__all__ = ["DockerClient", "DockerConfig", "DockerError", "install_docker"]
+
+# Longer than the health check's start_period plus its retries, see the template
+START_TIMEOUT_SECONDS = 360
+ERROR_LINES = 10
+
+ARTIFACTORY_USER = "1030:1030"
+LIST_UNWRITABLE = 'for dir; do [ -w "$dir" ] || echo "$dir"; done'
 
 
 def install_docker(
-    version: str,
-    port: int = 8082,
-    destination: Path | None = None,
+    config: DockerConfig,
     start: bool = True,
     non_interactive: bool = False,
-    use_named_volumes: bool = False,
-    volume_driver: str | None = None,
-    volume_sizes: Mapping[str, str] | None = None,
-    host_paths: Mapping[str, Path] | None = None,
-    use_derby: bool = False,
-    joinkey: str | None = None,
     docker: DockerClient | None = None,
 ) -> None:
-    """Install Artifactory using Docker.
+    """Install Artifactory using Docker, or update an earlier installation.
 
     Args:
-        version: Artifactory version to install
-        port: External port for Artifactory
-        destination: Custom data directory
-        start: Start Artifactory after installation
+        config: What to install, and where. An update keeps the version and port
+            that it has, unless they are set here
+        start: Start Artifactory. Otherwise only write the files
         non_interactive: Skip confirmation prompts
-        use_named_volumes: Whether to use Docker named volumes
-        volume_driver: Docker volume driver to use
-        volume_sizes: Volume size by volume type
-        host_paths: Host directory to bind by volume type
-        use_derby: Whether to use Derby instead of PostgreSQL (not recommended)
-        joinkey: Security join key (generated if not provided)
         docker: Client used to run Docker commands
 
     Raises:
-        DockerError: If a Docker command fails
+        DockerError: If a Docker command fails, or the request does not fit an
+            earlier installation
         OSError: If the configuration cannot be written
         typer.Exit: If the user cancels
     """
     console = Console()
     docker = docker or DockerClient()
-    config = DockerConfig(
-        version=version,
-        port=port,
-        data_dir=destination or Path.home() / ".jfrog" / "artifactory",
-        database_type=DatabaseType.DERBY if use_derby else DatabaseType.POSTGRESQL,
-        joinkey=joinkey,
-    )
-    _show_plan(console, config, use_named_volumes, volume_driver)
+    volumes = VolumeManager(console, docker=docker)
+
+    # Find every reason to stop before changing anything
+    docker.run("compose", "version")
+    existing = {volume.name: volume for volume in volumes.list_volumes()}
+    config = resolve(config, existing)
+    bound = {
+        volume_type: Path(existing[name].options["device"])
+        for volume_type, name in config.volumes.items()
+        if name in existing and existing[name].options.get("o") == "bind"
+    }
+    config = config.model_copy(update={"host_paths": bound | config.host_paths})
+    _check_paths(config)
+    was_moved = _check_containers(config, docker)
+    _show_plan(console, config, config.volumes[VolumeType.POSTGRESQL] in existing)
     if not non_interactive and not typer.confirm(
         "Do you want to proceed with the installation?", default=True
     ):
         console.print("[yellow]Installation cancelled by user.[/]")
         raise typer.Exit()
-
-    volume_names: dict[str, str] = {}
-    if use_named_volumes:
-        try:
-            volume_names = _create_volumes(
-                VolumeManager(console, docker=docker),
-                version,
-                volume_driver,
-                volume_sizes or {},
-                host_paths or {},
-            )
-        except (DockerError, OSError) as e:
-            console.print(f"[bold red]Error creating volumes:[/] {escape(str(e))}")
-            if non_interactive or not typer.confirm(
-                "Continue without using named volumes?", default=False
-            ):
-                raise
-            use_named_volumes = False
-
-    compose_dir = _write_files(
-        DockerFileManager(config, console, use_named_volumes, volume_names),
-        non_interactive,
-    )
-    _show_credentials(console, config)
-
     if start:
-        manager = DockerContainerManager(compose_dir, console, docker)
-        _start(console, manager, non_interactive)
-        console.print("[bold green]Artifactory is now running![/]")
-    else:
-        console.print("\n[bold]To start Artifactory, run:[/]")
+        _pull(console, config, docker)
+
+    settings = write_files(config)
+    compose_dir = escape(str(config.compose_dir))
+    console.print(f"[green]Docker files are in:[/] {compose_dir}", soft_wrap=True)
+    console.print("Settings and passwords are in the file .env there.")
+    if not start:
         console.print(
-            f"cd {escape(shlex.quote(str(compose_dir)))} && docker compose up -d",
-            soft_wrap=True,
+            "[bold]To start Artifactory, run this command without --no-start.[/]"
         )
-    _show_access(console, config, use_named_volumes)
+        return
+
+    volumes.create_volume_set(
+        config.install_id,
+        driver=config.volume_driver,
+        sizes=config.volume_sizes,
+        host_paths=config.host_paths,
+        volume_types=config.volumes,
+    )
+    for directory in config.directories.values():
+        directory.mkdir(parents=True, exist_ok=True)
+    _make_writable(config, docker)
+    _start(console, config, docker, settings, recreate=was_moved)
+    _show_access(console, config)
 
 
-def _show_plan(
-    console: Console,
-    config: DockerConfig,
-    use_named_volumes: bool,
-    volume_driver: str | None,
-) -> None:
+def _check_paths(config: DockerConfig) -> None:
+    """Refuse directories that Docker cannot mount."""
+    for path in (*config.directories.values(), *config.host_paths.values()):
+        if ":" in str(path.absolute()).removeprefix(path.absolute().drive):
+            raise DockerError(f"Docker cannot use a path with a colon: {path}")
+    used = [config.compose_dir.resolve()]
+    for path in (p.resolve() for p in config.host_paths.values()):
+        for other in used:
+            if path.is_relative_to(other) or other.is_relative_to(path):
+                raise DockerError(f"{path} and {other} must not contain each other")
+        used.append(path)
+
+
+def _is_same(one: Path, other: Path) -> bool:
+    """Compare directories that may not exist or be spelled differently."""
+    if one.exists() and other.exists():
+        return one.samefile(other)
+    return one.resolve() == other.resolve()
+
+
+def _check_containers(config: DockerConfig, docker: DockerClient) -> bool:
+    """Refuse to share a directory or a database with other containers.
+
+    Returns:
+        bool: Whether this installation was started from another directory before
+    """
+    label = "com.docker.compose.project"
+    output = docker.run(
+        *("ps", "--all", "--filter", f"label={label}.working_dir"),
+        *(
+            "--format",
+            f'{{{{.Label "{label}"}}}}\t{{{{.Label "{label}.working_dir"}}}}',
+        ),
+    )
+    was_moved = False
+    for project, _, name in {line.partition("\t") for line in output.splitlines()}:
+        directory = Path(name)
+        is_here = _is_same(directory, config.compose_dir)
+        if is_here and project != config.project:
+            # Docker looks up directories by path again when it restarts them
+            raise DockerError(
+                f"Containers of another installation, {project}, use {directory}. If "
+                "you moved that installation, first run sapo install for its new "
+                "place. Otherwise remove them, which keeps their volumes: docker "
+                f"compose --project-name {project} down"
+            )
+        if project == config.project and not is_here:
+            was_moved = True
+            # Without the original, this is the same installation in another place
+            original = read_env(directory / ".env").get("SAPO_INSTALL_ID")
+            if original == config.install_id:
+                raise DockerError(
+                    f"{config.data_dir} is a copy of the installation in "
+                    f"{directory.parent}, and they would share one database"
+                )
+    return was_moved
+
+
+def _show_plan(console: Console, config: DockerConfig, is_update: bool) -> None:
     """Show what is about to be installed."""
     data_dir = escape(str(config.data_dir.absolute()))
+    storage = "Docker named volumes" if config.use_named_volumes else data_dir
     console.print("[bold]JFrog Artifactory OSS Docker Installation[/]")
     console.print(f"Version: {escape(config.version)}")
     console.print(f"Port: {config.port}")
-    console.print(f"Data directory: {data_dir}")
-    if use_named_volumes:
-        console.print("Storage: Docker named volumes")
-        if volume_driver:
-            console.print(f"Volume driver: {escape(volume_driver)}")
-    else:
-        console.print(f"Storage: Bind mounts to {data_dir}")
-    if config.use_derby:
-        console.print("Database: Derby (Not Recommended)")
-        console.print(
-            "[bold yellow]Warning:[/] Derby database is not recommended for Docker installations and may cause stability issues."
+    console.print(f"Directory: {data_dir}", soft_wrap=True)
+    console.print(f"Storage: {storage}", soft_wrap=True)
+    console.print(f"Database: volume {config.volumes[VolumeType.POSTGRESQL]}")
+    if is_update:
+        console.print("This updates the existing installation and keeps its data.")
+
+
+def _pull(console: Console, config: DockerConfig, docker: DockerClient) -> None:
+    """Get the image first, so that a wrong version changes nothing."""
+    try:
+        docker.run("image", "inspect", config.image)
+    except DockerError:
+        with console.status("Downloading Artifactory. This can take minutes..."):
+            docker.run("pull", "--quiet", config.image)
+
+
+def _make_writable(config: DockerConfig, docker: DockerClient) -> None:
+    """Let the user in the Artifactory container write to its storage.
+
+    Docker creates volumes for root, and directories on Linux belong to the
+    person who runs sapo. The owner of existing files is never changed.
+    """
+    sources = {**config.volumes, **config.directories}
+    mounts = {str(sources[t]): p for t, p in CONTAINER_PATHS.items() if t in sources}
+    directories: Mapping[str, Path] = {
+        CONTAINER_PATHS[t]: path
+        for t, path in {**config.directories, **config.host_paths}.items()
+        if t in CONTAINER_PATHS
+    }
+
+    def unwritable() -> list[str]:
+        return docker.run_script(
+            LIST_UNWRITABLE, *mounts.values(), mounts=mounts, user=ARTIFACTORY_USER
+        ).splitlines()
+
+    if not (paths := unwritable()):
+        return
+    used = [
+        directories[path]
+        for path in paths
+        if path in directories and any(directories[path].iterdir())
+    ]
+    if not used:
+        docker.run_script(f'chown {ARTIFACTORY_USER} "$@"', *paths, mounts=mounts)
+        paths = unwritable()
+        if volumes := [source for source, path in mounts.items() if path in paths]:
+            raise DockerError(f"Artifactory cannot write to {', '.join(volumes)}")
+    if used:
+        names = " ".join(shlex.quote(str(path)) for path in used)
+        raise DockerError(
+            f"Artifactory cannot write to {names}. If nothing else uses the files "
+            f"there, run: sudo chown -R {ARTIFACTORY_USER} {names}"
         )
-    else:
-        console.print("Database: PostgreSQL (Recommended)")
-
-
-def _create_volumes(
-    manager: VolumeManager,
-    version: str,
-    driver: str | None,
-    sizes: Mapping[str, str],
-    host_paths: Mapping[str, Path],
-) -> dict[str, str]:
-    """Create the volumes for one version and return their names by type."""
-    # The backup volume is optional
-    wants_backup = VolumeType.BACKUP in sizes or VolumeType.BACKUP in host_paths
-    volumes = manager.create_volume_set(
-        f"v{version.replace('.', '_')}",
-        driver=driver,
-        size_opts={
-            **DEFAULT_SIZES,
-            **{volume_type: {"size": size} for volume_type, size in sizes.items()},
-        },
-        host_paths=host_paths,
-        volume_types=[t for t in VolumeType if t != VolumeType.BACKUP or wants_backup],
-    )
-    return {volume_type.value: name for volume_type, name in volumes.items()}
-
-
-def _write_files(files: DockerFileManager, non_interactive: bool) -> Path:
-    """Generate the configuration and return the Compose directory."""
-    results = files.generate_all_files(non_interactive)
-    # Files the user chose to keep are not errors
-    failed = [str(result.path) for result in results.values() if result.error]
-    if failed:
-        raise OSError(f"Could not write {', '.join(failed)}")
-    if files.config.output_dir is None:
-        raise ValueError("DockerConfig always sets output_dir")
-    files.console.print(
-        f"\n[green]Docker files are in:[/] {escape(str(files.config.output_dir))}"
-    )
-    return files.config.output_dir
-
-
-def _show_credentials(console: Console, config: DockerConfig) -> None:
-    """Show the generated secrets."""
-    console.print("\n[yellow]Security Information:[/]")
-    console.print(f"Join Key: {escape(config.joinkey or '')}")
-    if config.use_postgres:
-        console.print(f"PostgreSQL username: {config.postgres_user}")
-        console.print(f"PostgreSQL password: {escape(config.get_password('postgres'))}")
-        console.print(f"PostgreSQL database: {config.postgres_db}")
-    console.print("[bold yellow]Keep this information secure![/]")
 
 
 def _start(
-    console: Console, manager: DockerContainerManager, non_interactive: bool
+    console: Console,
+    config: DockerConfig,
+    docker: DockerClient,
+    settings: Mapping[str, str],
+    recreate: bool,
 ) -> None:
-    """Replace existing containers and wait until the new ones are healthy."""
-    if non_interactive or typer.confirm(
-        "Clean up any existing Docker containers before starting?", default=True
-    ):
-        manager.clean_environment()
+    """Start the containers and wait until all of them are healthy."""
+    up = ["up", "--detach", "--remove-orphans", "--wait"]
+    if recreate:  # unchanged ones would keep the label with the old directory
+        up.append("--force-recreate")
+    timeout = ("--wait-timeout", str(START_TIMEOUT_SECONDS))
     try:
-        manager.start_containers()
-    except DockerError:
-        console.print("[red]Failed to start Artifactory.[/]")
-        console.print("\n[bold]Troubleshooting:[/]")
-        console.print("1. Check if another program uses the port")
-        console.print("2. Ensure sufficient disk space and permissions")
-        console.print("3. Examine the logs: docker logs artifactory")
-        console.print("\n[bold]To see the full output, run:[/]")
-        console.print(
-            f"cd {escape(shlex.quote(str(manager.compose_dir)))} && docker compose up",
-            soft_wrap=True,
-        )
-        if not non_interactive and typer.confirm(
-            "Would you like to clean up the failed containers?", default=True
-        ):
-            manager.clean_environment()
-        raise
+        with console.status("Starting Artifactory. This can take minutes..."):
+            docker.compose(
+                *up, *timeout, directory=config.compose_dir, settings=settings
+            )
+    except DockerError as e:
+        directory = escape(shlex.quote(str(config.compose_dir)))
+        console.print("[red]Artifactory did not start.[/] To see its logs, run:")
+        console.print(f"cd {directory} && docker compose logs", soft_wrap=True)
+        # Compose reports progress first and the cause last
+        raise DockerError("\n".join(str(e).splitlines()[-ERROR_LINES:])) from e
 
 
-def _show_access(
-    console: Console, config: DockerConfig, use_named_volumes: bool
-) -> None:
-    """Show how to reach Artifactory and manage its data."""
-    console.print("\n[bold]To access Artifactory:[/]")
-    console.print(f"http://localhost:{config.port}/ui/")
-    console.print("\nDefault admin credentials: admin/password")
-    console.print(
-        "[bold red]Important:[/] Change the default password immediately after first login!"
-    )
-    if use_named_volumes:
-        console.print("\n[bold]To manage or back up its data:[/]")
-        console.print("sapo volume list")
-        console.print("sapo volume backup --name <volume-name>")
+def _show_access(console: Console, config: DockerConfig) -> None:
+    """Show how to reach Artifactory and back it up."""
+    console.print("[bold green]Artifactory is now running![/]")
+    console.print(f"\nOpen http://localhost:{config.port}/ui/")
+    console.print("The first time, sign in as admin with the password: password")
+    console.print("[bold red]Change that password right away.[/]")
+    console.print("\nStop Artifactory before you back up its volumes:")
+    directory = escape(shlex.quote(str(config.compose_dir)))
+    console.print(f"cd {directory} && docker compose stop", soft_wrap=True)
+    console.print("sapo volume backup --name <volume-name>")

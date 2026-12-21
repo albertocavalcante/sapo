@@ -52,3 +52,23 @@ def test_missing_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(DockerError, match="not installed"):
         DockerClient().run("version")
+
+
+def test_compose_ignores_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compose would prefer these to the files, and use another password."""
+    names = ("COMPOSE_FILE", "POSTGRES_PASSWORD", "DOCKER_HOST")
+    for name in names:
+        monkeypatch.setenv(name, "set")
+    install_docker(
+        tmp_path,
+        'echo "$* ${COMPOSE_FILE-} ${POSTGRES_PASSWORD-} ${DOCKER_HOST-}"; pwd',
+        monkeypatch,
+    )
+
+    output = DockerClient().compose(
+        "up", directory=tmp_path, settings=["POSTGRES_PASSWORD"]
+    )
+
+    assert output.split() == ["compose", "up", "set", str(tmp_path.resolve())]
