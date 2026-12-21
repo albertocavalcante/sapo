@@ -2,6 +2,7 @@
 
 import os
 import signal
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -16,7 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from .archive import ArchiveError, extract_archive
-from .checksum import verify_checksum
+from .checksum import fetch_checksum, verify_checksum
 from .download import download_file
 from .platform import Platform, get_current_platform
 from .version import display_versions_table, get_available_versions
@@ -42,6 +43,18 @@ class ArtifactoryPackage(BaseModel):
         """Get the filename for the package."""
         extension = "zip" if self.platform == Platform.WINDOWS else "tar.gz"
         return f"jfrog-artifactory-oss-{self.version}-{self.platform.value}.{extension}"
+
+
+def validate_version(version: str) -> None:
+    """Raise ValueError unless `version` is a plain X.Y.Z version."""
+    if not version:
+        raise ValueError("Version must be a non-empty string")
+    try:
+        semver.Version.parse(version)
+    except ValueError:
+        raise ValueError(
+            "Version must be in format X.Y.Z where X, Y, and Z are numbers"
+        ) from None
 
 
 def get_default_dest_dir(platform: Platform) -> Path:
@@ -91,16 +104,7 @@ class ArtifactoryConfig:
         Raises:
             ValueError: If version is invalid or empty
         """
-        if not version:
-            raise ValueError("Version must be a non-empty string")
-
-        try:
-            # Parse version to validate format
-            semver.Version.parse(version)
-        except ValueError:
-            raise ValueError(
-                "Version must be in format X.Y.Z where X, Y, and Z are numbers"
-            ) from None
+        validate_version(version)
 
         self.version = version
         self.platform = platform or get_current_platform()
@@ -131,56 +135,56 @@ class ArtifactoryConfig:
         return self.dest_dir / self.package.filename
 
 
-def _remove_archive(path: Path) -> None:
-    """Delete a downloaded archive, warning if that is not possible."""
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as e:
-        console.print(f"[yellow]Warning: Could not remove archive: {escape(str(e))}[/]")
+_INTERRUPT_SIGNALS = [
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+]
 
 
 @contextmanager
-def _sigterm_as_interrupt() -> Generator[None]:
-    """Make SIGTERM behave like Ctrl+C so that `finally` blocks run."""
+def _signals_as_interrupt() -> Generator[None]:
+    """Make SIGTERM and SIGHUP behave like Ctrl+C so that `finally` blocks run."""
 
     def raise_interrupt(_signum: int, _frame: FrameType | None) -> None:
         raise KeyboardInterrupt
 
-    previous = signal.signal(signal.SIGTERM, raise_interrupt)
+    previous = {sig: signal.signal(sig, raise_interrupt) for sig in _INTERRUPT_SIGNALS}
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
-def _download(config: ArtifactoryConfig) -> None:
+def _download(url: str, archive: Path) -> None:
     console.print("\nDownloading package...")
-    if not download_file(config.download_url, config.download_path):
+    if not download_file(url, archive):
         console.print("[red]Failed to download package[/red]")
         raise typer.Exit(1)
 
 
-def _verify(config: ArtifactoryConfig) -> None:
-    """Check the archive, removing it for good if it fails."""
-    if not config.verify_checksum:
-        return
-    console.print("\nVerifying checksum...")
-    if not verify_checksum(config.download_path, f"{config.download_url}.sha256"):
-        _remove_archive(config.download_path)
-        console.print("[red]Checksum verification failed[/red]")
-        raise typer.Exit(1)
+def _keep(archive: Path, target: Path) -> Path:
+    """Move a verified archive to its final name, with normal permissions."""
+    umask = os.umask(0)
+    os.umask(umask)
+    archive.chmod(0o666 & ~umask)
+    return archive.replace(target)
 
 
-def _extract(config: ArtifactoryConfig) -> None:
+def _extract(config: ArtifactoryConfig, archive: Path, staging: Path) -> None:
+    """Extract beside the target and rename, so that no partial install appears."""
     console.print("\nExtracting archive...")
+    target = config.extract_path
+    fresh = not target.exists()
+    destination = staging / "extract" if fresh else target
     try:
-        extract_archive(
-            config.download_path, config.extract_path, verbose=config.verbose
-        )
+        extract_archive(archive, destination, verbose=config.verbose)
     except ArchiveError as e:
-        console.print(f"[red]Failed to extract archive: {escape(str(e))}[/red]")
+        note = "" if fresh else f" ({escape(str(target))} may be incomplete)"
+        console.print(f"[red]Failed to extract archive: {escape(str(e))}{note}[/red]")
         raise typer.Exit(1) from e
-    console.print(f"Extracted to {escape(str(config.extract_path))}")
+    if fresh:
+        destination.rename(target)
+    console.print(f"Extracted to {escape(str(target))}")
 
 
 def install_artifactory(
@@ -194,9 +198,10 @@ def install_artifactory(
 ) -> None:
     """Install Artifactory OSS.
 
-    The archive is removed afterwards unless `keep_archive` is set, also when the
-    installation fails or is interrupted. An archive that fails verification is
-    always removed.
+    The expected checksum is fetched first. The archive is downloaded to a private
+    staging directory and only gets its final name, replacing any earlier archive,
+    once verified and only with `keep_archive`. Staging is always removed, also
+    when the installation fails or is interrupted.
 
     Args:
         version: Package version
@@ -217,19 +222,40 @@ def install_artifactory(
     )
     show_info(config)
 
-    with _sigterm_as_interrupt():
+    with _signals_as_interrupt():
         if not non_interactive and not typer.confirm(
             "Do you want to proceed with the installation?"
         ):
             raise typer.Exit()
 
-        _download(config)
+        expected = None
+        if config.verify_checksum:
+            expected = fetch_checksum(f"{config.download_url}.sha256")
+            if expected is None:
+                raise typer.Exit(1)
+
         try:
-            _verify(config)
-            _extract(config)
-        finally:
-            if not config.keep_archive:
-                _remove_archive(config.download_path)
+            config.dest_dir.mkdir(parents=True, exist_ok=True)
+            staging_dir = tempfile.TemporaryDirectory(
+                dir=config.dest_dir, prefix=".sapo-"
+            )
+        except OSError as e:
+            console.print(
+                f"[red]Cannot write to {escape(str(config.dest_dir))}: {escape(str(e))}[/red]"
+            )
+            raise typer.Exit(1) from e
+
+        with staging_dir:
+            staging = Path(staging_dir.name)
+            archive = staging / config.package.filename
+            _download(config.download_url, archive)
+            if expected is not None:
+                console.print("\nVerifying checksum...")
+                if not verify_checksum(archive, expected):
+                    raise typer.Exit(1)
+            if config.keep_archive:
+                archive = _keep(archive, config.download_path)
+            _extract(config, archive, staging)
 
     console.print("\n[green]Installation completed successfully![/green]")
 

@@ -73,3 +73,11 @@ def test_info_command(mock_show_info: mock.MagicMock) -> None:
     config_arg = mock_show_info.call_args[0][0]
     assert isinstance(config_arg, ArtifactoryConfig)
     assert config_arg.version == "7.111.9"  # Updated default value
+
+
+@pytest.mark.parametrize("command", [["install", "-y"], ["info"]])
+def test_bad_version_is_a_clean_error(command: list[str]) -> None:
+    result = runner.invoke(app, [*command, "--version", "1.0"])
+    assert result.exit_code == 2
+    assert "Version must be in format X.Y.Z" in result.output
+    assert "Traceback" not in result.output

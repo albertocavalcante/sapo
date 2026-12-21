@@ -1,7 +1,9 @@
 """Tests for Artifactory installation."""
 
 import hashlib
+import os
 import signal
+import stat
 import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -125,16 +127,19 @@ class FakeServer:
     def __init__(self, archive: bytes, checksum: str | None = None) -> None:
         self.archive = archive
         self.checksum = checksum or hashlib.sha256(archive).hexdigest()
-        self.on_checksum: Callable[[], None] = lambda: None
+        self.checksum_status = 200
+        self.on_archive: Callable[[], None] = lambda: None
 
     def get(self, url: str, **_options: object) -> MagicMock:
         response = MagicMock()
         response.__enter__.return_value = response
         response.ok = True
         if url.endswith(".sha256"):
-            self.on_checksum()
+            response.ok = self.checksum_status == 200
+            response.status_code = self.checksum_status
             response.text = self.checksum
         else:
+            self.on_archive()
             response.headers = {"content-length": str(len(self.archive))}
             response.iter_content.return_value = [self.archive]
         return response
@@ -207,65 +212,128 @@ def test_install_asks_before_downloading(
     assert not (tmp_path / "dest").exists()
 
 
-def test_install_download_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refuse(*_a: object, **_k: object) -> None:
+def test_install_download_failure(tmp_path: Path, server: FakeServer) -> None:
+    def refuse() -> None:
         raise requests.ConnectionError("refused")
 
-    monkeypatch.setattr("requests.get", refuse)
-    monkeypatch.setattr("requests.head", refuse)
+    server.on_archive = refuse
     with pytest.raises(typer.Exit):
         install(tmp_path / "dest")
-    assert leftovers(tmp_path / "dest") == []
+    assert list((tmp_path / "dest").iterdir()) == []
+
+
+def kept_earlier(dest: Path) -> Path:
+    """An archive left behind by an earlier `--keep` run."""
+    dest.mkdir()
+    archive_in(dest).write_bytes(b"old")
+    return archive_in(dest)
 
 
 @pytest.mark.parametrize("keep_archive", [False, True])
-def test_failed_checksum_always_removes_archive(
+def test_unavailable_checksum_downloads_and_deletes_nothing(
+    tmp_path: Path, server: FakeServer, keep_archive: bool
+) -> None:
+    server.checksum_status = 503
+    dest = tmp_path / "dest"
+    old = kept_earlier(dest)
+    with pytest.raises(typer.Exit):
+        install(dest, keep_archive=keep_archive)
+    assert old.read_bytes() == b"old"
+    assert leftovers(dest) == [old.name]
+
+
+@pytest.mark.parametrize("keep_archive", [False, True])
+def test_failed_checksum_discards_download_but_not_older_archive(
     tmp_path: Path, server: FakeServer, keep_archive: bool
 ) -> None:
     server.checksum = "0" * 64
+    dest = tmp_path / "dest"
+    old = kept_earlier(dest)
     with pytest.raises(typer.Exit):
-        install(tmp_path / "dest", keep_archive=keep_archive)
-    assert leftovers(tmp_path / "dest") == []
+        install(dest, keep_archive=keep_archive)
+    assert old.read_bytes() == b"old"
+    assert leftovers(dest) == [old.name]
+
+
+@pytest.mark.usefixtures("server")
+def test_install_without_keep_leaves_earlier_kept_archive(tmp_path: Path) -> None:
+    dest = tmp_path / "dest"
+    old = kept_earlier(dest)
+    install(dest)
+    assert old.read_bytes() == b"old"
+    assert (dest / "artifactory-oss-7.98.17" / "README").exists()
+
+
+@pytest.mark.usefixtures("server")
+def test_kept_archive_has_normal_permissions(tmp_path: Path) -> None:
+    dest = tmp_path / "dest"
+    previous = os.umask(0o022)
+    try:
+        install(dest, keep_archive=True)
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(archive_in(dest).stat().st_mode) == 0o644
 
 
 def test_checksum_can_be_skipped(tmp_path: Path, server: FakeServer) -> None:
-    server.checksum = "0" * 64
+    server.checksum_status = 503
     install(tmp_path / "dest", verify_checksum_enabled=False)
     assert (tmp_path / "dest" / "artifactory-oss-7.98.17").is_dir()
 
 
-def test_extract_failure_removes_archive(tmp_path: Path, server: FakeServer) -> None:
+def test_failed_extraction_leaves_no_partial_install(
+    tmp_path: Path, server: FakeServer
+) -> None:
     server.archive = b"not an archive"
     server.checksum = hashlib.sha256(server.archive).hexdigest()
     with pytest.raises(typer.Exit):
         install(tmp_path / "dest")
-    assert leftovers(tmp_path / "dest") == []
+    assert list((tmp_path / "dest").iterdir()) == []
+
+
+def test_failed_extraction_into_existing_directory_says_it_may_be_incomplete(
+    tmp_path: Path, server: FakeServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server.archive = b"not an archive"
+    server.checksum = hashlib.sha256(server.archive).hexdigest()
+    existing = tmp_path / "dest" / "artifactory-oss-7.98.17"
+    existing.mkdir(parents=True)
+    with pytest.raises(typer.Exit):
+        install(tmp_path / "dest")
+    assert "may be incomplete" in capsys.readouterr().out.replace("\n", "")
 
 
 @pytest.mark.parametrize(("keep_archive", "expected"), [(True, True), (False, False)])
-def test_interrupt_respects_keep(
-    tmp_path: Path, server: FakeServer, keep_archive: bool, expected: bool
+def test_interrupted_extraction_respects_keep(
+    tmp_path: Path,
+    server: FakeServer,  # noqa: ARG001
+    monkeypatch: pytest.MonkeyPatch,
+    keep_archive: bool,
+    expected: bool,
 ) -> None:
-    def interrupt() -> None:
+    def interrupt(*_a: object, **_k: object) -> None:
         raise KeyboardInterrupt
 
-    server.on_checksum = interrupt
+    monkeypatch.setattr("sapo.cli.artifactory.extract_archive", interrupt)
     dest = tmp_path / "dest"
     with pytest.raises(KeyboardInterrupt):
         install(dest, keep_archive=keep_archive)
-    assert archive_in(dest).exists() is expected
     assert leftovers(dest) == ([archive_in(dest).name] if expected else [])
 
 
-def test_sigterm_cleans_up_like_ctrl_c(tmp_path: Path, server: FakeServer) -> None:
-    server.on_checksum = lambda: signal.raise_signal(signal.SIGTERM)
-    before = signal.getsignal(signal.SIGTERM)
+@pytest.mark.parametrize(
+    "name", [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+)
+def test_termination_signals_clean_up_like_ctrl_c(
+    tmp_path: Path, server: FakeServer, name: str
+) -> None:
+    sig = getattr(signal, name)
+    server.on_archive = lambda: signal.raise_signal(sig)
+    before = signal.getsignal(sig)
     with pytest.raises(KeyboardInterrupt):
         install(tmp_path / "dest")
-    assert leftovers(tmp_path / "dest") == []
-    assert signal.getsignal(signal.SIGTERM) == before
+    assert list((tmp_path / "dest").iterdir()) == []
+    assert signal.getsignal(sig) == before
 
 
 @patch("requests.head")

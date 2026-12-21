@@ -22,6 +22,7 @@ from .artifactory import (
     install_artifactory,
     list_versions,
     show_info,
+    validate_version,
 )
 from .console import SapoConsole
 from .install_mode import InstallMode
@@ -59,6 +60,13 @@ def _exit_on_error(message: str, debug: bool = False) -> Generator[None]:
 def _drop_none[T](**options: T | None) -> dict[str, T]:
     """Keep only the options that were given."""
     return {name: value for name, value in options.items() if value is not None}
+
+
+def _check_version(version: str) -> None:
+    try:
+        validate_version(version)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--version") from e
 
 
 @app.command()
@@ -169,6 +177,7 @@ def install(
     For Docker installation, it generates docker-compose files and configuration.
     """
     if mode == InstallMode.LOCAL:
+        _check_version(version)
         install_artifactory(
             version=version,
             platform=platform,
@@ -235,8 +244,8 @@ def info(
     Displays configuration information, download URLs, and other details
     about the specified Artifactory version.
     """
-    config = ArtifactoryConfig(version=version)
-    show_info(config)
+    _check_version(version)
+    show_info(ArtifactoryConfig(version=version))
 
 
 @app.command(name="release-notes")
