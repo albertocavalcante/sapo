@@ -1,47 +1,42 @@
 # Sapo 🐸
 
-A CLI tool for downloading and installing JFrog Artifactory OSS.
+Sapo downloads and installs [JFrog Artifactory OSS](https://jfrog.com/community/open-source/), on your computer or in Docker.
 
-## 📑 Table of Contents
-- [Overview](#overview)
+## Contents
+
 - [Installation](#installation)
-  - [Using pipx (Recommended)](#using-pipx-recommended-)
-  - [Alternative Installation Methods](#alternative-installation-methods-)
-    - [Using Docker Compose](#using-docker-compose-)
-    - [Using Helm (Kubernetes)](#using-helm-kubernetes-)
-    - [Using Poetry (Development)](#using-poetry-development-)
-- [Usage](#usage)
-  - [Basic Commands](#basic-commands)
-  - [Platform-Specific Behavior](#platform-specific-behavior)
-  - [Examples](#examples)
+- [Quick start](#quick-start)
+- [Run Artifactory in Docker](#run-artifactory-in-docker)
+- [Install Artifactory locally](#install-artifactory-locally)
 - [Development](#development)
-- [Notes](#notes)
+- [License](#license)
 
-## Overview
-
-Sapo is a command-line tool that simplifies the process of downloading and installing JFrog Artifactory OSS. It provides a user-friendly interface to manage different versions and platforms of Artifactory.
-
-For a complete list of available Artifactory OSS versions, visit the [official JFrog releases page](https://releases.jfrog.io/artifactory/bintray-artifactory/org/artifactory/oss/jfrog-artifactory-oss/).
-
-For detailed information about single-node installation, including prerequisites and system requirements, refer to the [official JFrog single-node installation documentation](https://jfrog.com/help/r/jfrog-installation-setup-documentation/artifactory-single-node-installation).
+More: [user guide](docs/user-guide/README.md) with every command, [troubleshooting](docs/troubleshooting/artifactory-oss-issues.md), [changelog](CHANGELOG.md).
 
 ## Installation
 
-You can install Sapo in several ways:
-
-### Using pipx (Recommended)
+You need Python 3.13 and [pipx](https://pipx.pypa.io).
 
 ```bash
-# Build the package using Poetry
-poetry build
-
-# Install the built package using pipx
-pipx install dist/sapo-0.1.0.tar.gz
+pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.git
 ```
 
-### Alternative Installation Methods 🔧
+> [!WARNING]
+> Do not run `pipx install sapo`. That name on PyPI belongs to a different project.
 
-#### Using Docker (Containerized Installation) 🐳
+## Quick start
+
+```bash
+# See which versions exist
+sapo releases
+
+# Run Artifactory with its database in Docker
+sapo install --mode docker
+```
+
+Then open http://localhost:8082/ui/, sign in as `admin` with the password `password`, and change it.
+
+## Run Artifactory in Docker
 
 Sapo runs Artifactory and its PostgreSQL database with Docker Compose. It needs Docker with the Compose plugin.
 
@@ -82,201 +77,36 @@ sapo install --mode docker --no-start
 
 Use the `sapo volume` commands to back up, restore and move volumes.
 
-#### Using Helm (Kubernetes) 🎮
-For Kubernetes environments, you can install Artifactory using the official JFrog Helm chart. This method is ideal for container orchestration and provides additional features like automatic scaling and high availability. For detailed instructions, see the [official JFrog Helm chart documentation](https://github.com/jfrog/charts/tree/master/stable/artifactory-oss).
+For Kubernetes, use the [official Helm chart](https://github.com/jfrog/charts/tree/master/stable/artifactory-oss) instead.
 
-#### Using Poetry (Development) 🛠️
+## Install Artifactory locally
+
+Without `--mode docker`, sapo downloads Artifactory for your system, verifies its checksum and extracts it. Configuring and starting it is up to you, see [JFrog's documentation](https://jfrog.com/help/r/jfrog-installation-setup-documentation/artifactory-single-node-installation).
 
 ```bash
-poetry install
-```
-
-After installation, you can use the CLI in one of these ways:
-
-1. Activate the Poetry environment (if using Poetry):
-```bash
-# Using Poetry 2.0.0+
-poetry env use python
-poetry env activate
-
-# Or if you prefer the shell plugin
-poetry self add poetry-plugin-shell
-poetry shell
-
-# For fish shell users
-source ~/.cache/pypoetry/virtualenvs/sapo-*/bin/activate.fish
-```
-
-2. Use Poetry run (if using Poetry):
-```bash
-poetry run sapo --help
-```
-
-3. Use the full path to the virtual environment (if using Poetry):
-```bash
-# On macOS/Linux
-~/.cache/pypoetry/virtualenvs/sapo-*/bin/sapo --help
-
-# On Windows
-%APPDATA%\pypoetry\virtualenvs\sapo-*\Scripts\sapo --help
-```
-
-The recommended approach is to use pipx installation as it:
-- Creates an isolated environment for the tool
-- Prevents conflicts with other Python packages
-- Makes the `sapo` command available system-wide
-- Follows best practices for CLI tool installation
-
-## Usage
-
-### Basic Commands
-
-#### Show Help 📚
-```bash
-# Show general help
-sapo
-
-# Show help for a specific command
-sapo install --help
-sapo versions --help
-sapo info --help
-```
-
-#### List Available Versions 📋
-```bash
-# Show the 10 most recent versions (default)
-sapo versions
-
-# Show the last 5 versions
-sapo versions --limit 5
-
-# Show all available versions
-sapo versions --limit 0
-```
-
-#### Install Artifactory ⚙️
-```bash
-# Install the default version (7.111.22) locally
+# Install the default version
 sapo install
 
-# Install a specific version
-sapo install --version 7.111.4
+# Install a specific version somewhere else, and keep the archive
+sapo install --version 7.111.22 --destination ~/projects/artifactory --keep
 
-# Install for a different platform
+# Download the version for another system
 sapo install --platform linux
-
-# Install with custom destination
-sapo install --destination /path/to/destination
-
-# Keep the downloaded archive
-sapo install --keep
-
-# Install using Docker (recommended for production)
-sapo install --mode docker
-
-# Install Docker with custom port
-sapo install --mode docker --port 8080
 ```
 
-#### Show Installation Information ℹ️
-```bash
-# Show info for the default version
-sapo info
-
-# Show info for a specific version
-sapo info --version 7.111.4
-```
-
-### Platform-Specific Behavior
-
-#### Default Installation Paths 🗂️
-- **Windows**: `%USERPROFILE%\AppData\Local\Programs\Artifactory`
-- **macOS/Linux**: `~/dev/tools`
-
-#### Package Formats 📦
-- **Windows**: `.zip` archives
-- **macOS/Linux**: `.tar.gz` archives
-
-### Examples
-
-#### Complete Installation Process
-```bash
-# 1. Check available versions
-sapo versions
-
-# 2. Get information about a specific version
-sapo info --version 7.111.22
-
-# 3. Install the version locally
-sapo install --version 7.111.22 --keep
-
-# 4. Or install with Docker for production
-sapo install --mode docker --version 7.111.22
-```
-
-#### Development Setup 💻
-```bash
-# Local development with custom path
-sapo install --version 7.111.22 --destination ~/projects/artifactory-dev --keep
-
-# Docker development with custom port
-sapo install --mode docker --port 8080 --destination ~/dev/artifactory
-```
-
-#### Production Docker Setup 🐳
-```bash
-# Named volumes on another port
-sapo install --mode docker --use-volumes --port 8080
-
-# Production with host path mounting and backup
-sapo install --mode docker --use-volumes \
-  --data-path /opt/artifactory/data \
-  --logs-path /var/log/artifactory \
-  --backup-path /opt/artifactory/backup \
-  --db-path /opt/artifactory/db
-```
-
-#### Cross-Platform Installation 🌐
-```bash
-# Install Linux version on macOS
-sapo install --version 7.111.22 --platform linux
-
-# Install Windows version on macOS
-sapo install --version 7.111.22 --platform windows
-```
+The default destination is `~/dev/tools`, or `%USERPROFILE%\AppData\Local\Programs\Artifactory` on Windows. Set `SAPO_INSTALL_DIR` to change it.
 
 ## Development
 
-### Prerequisites
-- Python 3.13 or above
-- Poetry >=2.0.0
+You need Python 3.13, [Poetry](https://python-poetry.org) 2 and [just](https://just.systems).
 
-### Setup
-1. Clone the repository
-2. Install dependencies:
 ```bash
 poetry install
+poetry run sapo --help
+
+# Everything that the Quality workflow checks: lint, types and tests
+just check
 ```
-
-### Running Tests
-```bash
-poetry run pytest
-```
-
-## Notes
-
-- The `versions` command shows the most recent versions by default (10) to avoid long loading times
-- Use `--limit 0` with the `versions` command to see all available versions
-- The `--keep` flag is useful when you want to inspect the downloaded archive
-- Platform-specific paths are automatically selected based on your operating system
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
 
 ## License
 

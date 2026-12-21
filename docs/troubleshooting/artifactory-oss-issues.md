@@ -42,7 +42,17 @@ The router, which listens on that port, is not running yet. Wait for `docker com
 
 ## sapo refuses to install
 
-sapo stops before it changes anything when the request could damage data. The message says why and what to do. The [README](../../README.md#installation) explains the rules.
+sapo stops before it changes anything when the request could damage data. The message says why and what to do. The [README](../../README.md#run-artifactory-in-docker) explains the rules.
+
+## Docker forgot the volumes, but the directories are still there
+
+This happens when you chose directories with options such as `--db-path` and Docker was reset or its volumes were pruned. The data is safe, but sapo does not take over directories with files in them. Create the volumes again for the same directories, then repeat your `sapo install` command. For each directory:
+
+```bash
+# The ID is SAPO_INSTALL_ID in docker/.env. The types are data, logs, etc, backup and postgresql.
+docker volume create artifactory_postgresql_ID \
+  --opt type=none --opt o=bind --opt device=/opt/artifactory/db
+```
 
 ## Get help
 

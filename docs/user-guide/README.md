@@ -26,7 +26,7 @@ pipx install --python python3.13 git+https://github.com/albertocavalcante/sapo.g
 | Where | `~/dev/tools`, or `SAPO_INSTALL_DIR` | `~/.jfrog/artifactory` |
 | Next step | Configure and start it yourself | Open http://localhost:8082/ui/ |
 
-The [README](../../README.md#installation) explains Docker mode: where the data is, upgrades and settings.
+The [README](../../README.md#run-artifactory-in-docker) explains Docker mode: where the data is, upgrades and settings.
 
 ## Commands
 
