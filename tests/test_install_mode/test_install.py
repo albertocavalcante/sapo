@@ -222,7 +222,8 @@ def test_database_without_its_password(
     code, output = install(tmp_path, *options)
 
     assert code == 1
-    assert f"down && docker volume rm {volume}" in output
+    assert "Restore that file" in output
+    assert "volume rm" not in output
     assert not env_file.exists()
     assert volume in docker.labels
 
@@ -242,6 +243,40 @@ def test_copied_directory(docker: FakeDocker, tmp_path: Path) -> None:
     assert install(tmp_path / "b")[0] == 0
 
 
+def test_directory_is_used_again_after_a_move(
+    docker: FakeDocker, tmp_path: Path
+) -> None:
+    """The new installation must not touch the one that was there before."""
+    old, new = tmp_path / "old", tmp_path / "artifactory"
+    install(new)
+    new.rename(old)
+
+    assert install(new, "--port=8083")[0] == 0
+    assert install(old)[0] == 0
+
+    assert database(old) != database(new)
+    assert {*docker.labels} == {database(old), database(new)}
+
+
+@pytest.mark.parametrize("options", [[], ["--use-volumes"]])
+def test_deleted_database(
+    docker: FakeDocker, tmp_path: Path, options: list[str]
+) -> None:
+    """An empty database next to the old artifacts is not an update."""
+    install(tmp_path, *options)
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "artifact").touch()
+    docker.run("volume", "rm", database(tmp_path))
+    docker.calls.clear()
+
+    code, output = install(tmp_path, *options)
+
+    assert code == 1
+    assert "database" in output
+    assert COMPOSE_UP not in docker.calls
+    assert database(tmp_path) not in docker.labels
+
+
 def test_shell_cannot_override_the_settings(
     docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,11 +290,13 @@ def test_shell_cannot_override_the_settings(
     assert "PATH" not in docker.hidden
 
 
-@pytest.mark.usefixtures("docker")
-def test_sign_in_hint_is_for_new_installations(tmp_path: Path) -> None:
-    """Later, the password is hopefully another one."""
-    assert "Change that password" in install(tmp_path)[1]
+def test_sign_in_hint_after_a_failed_start(docker: FakeDocker, tmp_path: Path) -> None:
+    """The first run that works may not be the first run."""
+    docker.failures["compose up"] = "port is already allocated"
     assert "Change that password" not in install(tmp_path)[1]
+    docker.failures.clear()
+
+    assert "Change that password" in install(tmp_path)[1]
 
 
 @pytest.mark.parametrize(
@@ -313,7 +350,14 @@ def test_ownership_is_corrected(
     assert docker.calls[-1] == COMPOSE_UP
 
 
-@pytest.mark.parametrize("option", ["--dest={}", "--use-volumes --data-path={}/data"])
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--dest={}",
+        "--use-volumes --data-path={}/data",
+        "--use-volumes --db-path={}/data",
+    ],
+)
 def test_files_of_the_user_are_not_given_away(
     docker: FakeDocker, owned_by_someone_else: list[str], tmp_path: Path, option: str
 ) -> None:
@@ -324,7 +368,58 @@ def test_files_of_the_user_are_not_given_away(
     code, output = install(tmp_path / "x", *option.format(tmp_path).split())
 
     assert code == 1
-    assert not [script for script in owned_by_someone_else if "chown" in script]
+    assert "is not empty" in output
+    assert not owned_by_someone_else
+    assert docker.labels == {}
+    assert not (tmp_path / "x").exists()
+
+
+def test_refused_directory_is_forgotten(docker: FakeDocker, tmp_path: Path) -> None:
+    """Without the option, the next run must not use that directory."""
+    (tmp_path / "thesis").touch()
+    path = tmp_path / "x"
+    assert install(path, "--use-volumes", f"--data-path={tmp_path}")[0] == 1
+
+    assert install(path, "--use-volumes")[0] == 0
+
+    assert not any(docker.options.values())
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--data-path={}/x"],
+        ["--db-path={}/x/docker/db"],
+        ["--data-path={}/a", "--db-path={}/a/b"],
+        ["--data-path={}/a", "--logs-path={}/a"],
+    ],
+)
+def test_directories_do_not_overlap(
+    docker: FakeDocker, tmp_path: Path, options: list[str]
+) -> None:
+    """PostgreSQL would take over the files of the others."""
+    paths = [option.format(tmp_path) for option in options]
+
+    code, output = install(tmp_path / "x", "--use-volumes", *paths)
+
+    assert code == 1
+    assert "must not contain each other" in output
+    assert docker.labels == {}
+
+
+def test_unwritable_files_of_an_installation(
+    docker: FakeDocker, tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    """Files restored by the user may belong to the user."""
+    install(tmp_path)
+    (tmp_path / "data" / "artifact").touch()
+    docker.calls.clear()
+    scripts: list[str] = request.getfixturevalue("owned_by_someone_else")
+
+    code, output = install(tmp_path)
+
+    assert code == 1
+    assert not [script for script in scripts if "chown" in script]
     assert f"sudo chown -R 1030:1030 {(tmp_path / 'data').resolve()}" in output
     assert COMPOSE_UP not in docker.calls
 

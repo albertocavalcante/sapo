@@ -95,15 +95,20 @@ jobs:
 
       - name: Check that an update cannot lose the data
         run: |
-          other=--use-volumes
-          if [ -n "$OPTIONS" ]; then other=; fi
-          for wrong in "$other" "--version $OLDER_VERSION $OPTIONS"; do
-            # shellcheck disable=SC2086 # wrong holds separate words
-            if sapo install --mode docker --yes --dest "$DESTINATION" $wrong; then
-              echo "This must be refused: $wrong"
+          refuse() {
+            reason=$1
+            shift
+            if sapo install --mode docker --yes --dest "$DESTINATION" "$@" > output 2>&1; then
+              echo "This must be refused: $*"
               exit 1
             fi
-          done
+            cat output
+            tr '\n' ' ' < output | grep "$reason" > /dev/null
+          }
+          if [ -n "$OPTIONS" ]; then other=(); else other=(--use-volumes); fi
+          refuse "keeps its data in" "${other[@]}"
+          # shellcheck disable=SC2086 # OPTIONS holds separate words
+          refuse "does not work with the older version" --version "$OLDER_VERSION" $OPTIONS
 
       - name: Show the logs
         if: failure()

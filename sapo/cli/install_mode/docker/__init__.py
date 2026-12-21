@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from .client import DockerClient, DockerError
-from .config import CONTAINER_PATHS, DockerConfig, resolve
+from .config import CONTAINER_PATHS, DockerConfig, read_env, resolve
 from .files import write_files
 from .volume import VolumeManager, VolumeType
 
@@ -50,11 +50,11 @@ def install_docker(
 
     # Find every reason to stop before changing anything
     docker.run("compose", "version")
-    config = resolve(config, volumes.names())
     _check_paths(config)
+    existing = volumes.names()
+    config = resolve(config, existing)
     _check_not_copied(config, docker)
-    is_update = config.env_file.exists()
-    _show_plan(console, config, is_update)
+    _show_plan(console, config, config.volumes[VolumeType.POSTGRESQL] in existing)
     if not non_interactive and not typer.confirm(
         "Do you want to proceed with the installation?", default=True
     ):
@@ -84,7 +84,7 @@ def install_docker(
         directory.mkdir(parents=True, exist_ok=True)
     _make_writable(config, docker)
     _start(console, config, docker, settings)
-    _show_access(console, config, is_update)
+    _show_access(console, config)
 
 
 def _check_paths(config: DockerConfig) -> None:
@@ -92,6 +92,12 @@ def _check_paths(config: DockerConfig) -> None:
     for path in (*config.directories.values(), *config.host_paths.values()):
         if ":" in str(path.absolute()).removeprefix(path.absolute().drive):
             raise DockerError(f"Docker cannot use a path with a colon: {path}")
+    used = [config.compose_dir.resolve()]
+    for path in (p.resolve() for p in config.host_paths.values()):
+        for other in used:
+            if path.is_relative_to(other) or other.is_relative_to(path):
+                raise DockerError(f"{path} and {other} must not contain each other")
+        used.append(path)
 
 
 def _check_not_copied(config: DockerConfig, docker: DockerClient) -> None:
@@ -103,7 +109,8 @@ def _check_not_copied(config: DockerConfig, docker: DockerClient) -> None:
     )
     for directory in {Path(line) for line in output.splitlines()}:
         # Without the original, this is the same installation in another place
-        if directory.exists() and not (
+        original = read_env(directory / ".env").get("SAPO_INSTALL_ID")
+        if original == config.install_id and not (
             config.compose_dir.exists() and directory.samefile(config.compose_dir)
         ):
             raise DockerError(
@@ -139,7 +146,7 @@ def _make_writable(config: DockerConfig, docker: DockerClient) -> None:
     """Let the user in the Artifactory container write to its storage.
 
     Docker creates volumes for root, and directories on Linux belong to the
-    person who runs sapo. Their existing files are never given away.
+    person who runs sapo. The owner of existing files is never changed.
     """
     sources = {**config.volumes, **config.directories}
     mounts = {str(sources[t]): p for t, p in CONTAINER_PATHS.items() if t in sources}
@@ -163,7 +170,9 @@ def _make_writable(config: DockerConfig, docker: DockerClient) -> None:
     ]
     if not used:
         docker.run_script(f'chown {ARTIFACTORY_USER} "$@"', *paths, mounts=mounts)
-        used = [directories.get(path, Path(path)) for path in unwritable()]
+        paths = unwritable()
+        if volumes := [source for source, path in mounts.items() if path in paths]:
+            raise DockerError(f"Artifactory cannot write to {', '.join(volumes)}")
     if used:
         names = " ".join(shlex.quote(str(path)) for path in used)
         raise DockerError(
@@ -194,13 +203,12 @@ def _start(
         raise DockerError("\n".join(str(e).splitlines()[-ERROR_LINES:])) from e
 
 
-def _show_access(console: Console, config: DockerConfig, is_update: bool) -> None:
+def _show_access(console: Console, config: DockerConfig) -> None:
     """Show how to reach Artifactory and back it up."""
     console.print("[bold green]Artifactory is now running![/]")
     console.print(f"\nOpen http://localhost:{config.port}/ui/")
-    if not is_update:
-        console.print("Sign in as admin with the password: password")
-        console.print("[bold red]Change that password right away.[/]")
+    console.print("The first time, sign in as admin with the password: password")
+    console.print("[bold red]Change that password right away.[/]")
     console.print("\nStop Artifactory before you back up its volumes:")
     directory = escape(shlex.quote(str(config.compose_dir)))
     console.print(f"cd {directory} && docker compose stop", soft_wrap=True)

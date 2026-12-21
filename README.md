@@ -55,7 +55,7 @@ sapo install --mode docker --port 8080 --destination ~/my-artifactory
 # Keep everything in named Docker volumes
 sapo install --mode docker --use-volumes
 
-# Put volumes in directories that you choose
+# Put volumes in empty directories that you choose
 sapo install --mode docker --use-volumes --data-path /opt/artifactory/data --db-path /opt/artifactory/db
 
 # Only write the files, to look at them first
@@ -72,7 +72,7 @@ sapo install --mode docker --no-start
 
 **Settings and passwords** are in `docker/.env` in the destination, which only you can read. To change the Java memory (2 GB by default), edit that file and run `sapo install` again with the same `--destination` and `--use-volumes`. Put other Compose changes in `docker/docker-compose.override.yml`.
 
-**Upgrading**: run the same command with a newer `--version`. Without `--version` and `--port`, an existing installation keeps the ones it has. sapo refuses an older version, and a change between directories and volumes, because the data would not match.
+**Upgrading**: run the same command with a newer `--version`. Without `--version` and `--port`, an existing installation keeps the ones it has. sapo refuses an older version, and a change between directories and volumes, because the data would not match. A new installation never uses a directory that already has files in it.
 
 **Backups** need `docker/.env` and the `etc` directory or volume as well as the data: without them, the database cannot be opened. Stop Artifactory first with `docker compose stop`.
 

@@ -1,6 +1,6 @@
 """What to install, and how that relates to an earlier installation."""
 
-import hashlib
+import secrets
 from collections.abc import Collection
 from pathlib import Path
 
@@ -101,11 +101,43 @@ def read_env(path: Path) -> dict[str, str]:
     return {name: value for name, sep, value in pairs if sep and name.isidentifier()}
 
 
-def _is_older(version: str, than: str) -> bool:
+def _check_not_older(version: str, installed: str) -> None:
+    """Refuse a version that may not be able to read the database."""
+    if version == installed:
+        return
     try:
-        return semver.Version.parse(version) < semver.Version.parse(than)
-    except ValueError:  # a tag such as `latest`
-        return False
+        older = semver.Version.parse(version) < semver.Version.parse(installed)
+    except ValueError as e:  # a tag such as `latest`
+        raise DockerError(
+            f"Artifactory {installed} is installed, and it is not clear whether "
+            f"{version} is newer. Use versions such as {DEFAULT_VERSION}"
+        ) from e
+    if older:
+        raise DockerError(
+            f"Artifactory {installed} is installed, and its database "
+            f"does not work with the older version {version}"
+        )
+
+
+def _check_new(config: DockerConfig, volumes: Collection[str]) -> None:
+    """Refuse storage that is in use, before there is a database.
+
+    The containers take over the directories that they get, so those must not
+    contain anything. Old Artifactory data does not fit a new database either.
+    """
+    if left := sorted({*config.volumes.values()} & {*volumes}):
+        database = config.volumes[VolumeType.POSTGRESQL]
+        raise DockerError(
+            f"The database volume {database} is missing, but other volumes of this "
+            f"installation exist: {', '.join(left)}. Restore the database, or use "
+            "another --destination"
+        )
+    for path in (*config.directories.values(), *config.host_paths.values()):
+        if path.exists() and any(path.iterdir()):
+            raise DockerError(
+                f"{path} is not empty, and there is no database for the files in it. "
+                "A new installation needs empty directories"
+            )
 
 
 def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
@@ -117,20 +149,18 @@ def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
 
     Raises:
         DockerError: If the request does not fit the existing data
+        OSError: If a directory cannot be read
     """
     path = config.env_file
     if not path.exists():
-        directory = str(config.data_dir.resolve())
-        install_id = hashlib.sha256(directory.encode()).hexdigest()[:8]
-        config = config.model_copy(update={"install_id": install_id})
-        database = config.volumes[VolumeType.POSTGRESQL]
-        if database in volumes:
+        if any(config.compose_dir.glob("docker-compose.y*ml")):
             raise DockerError(
-                f"There is a database for {directory}, but {path}, which holds its "
-                "password, is missing. Restore that file. Or delete the database "
-                f"and start again: docker compose --project-name {config.project} "
-                f"down && docker volume rm {database}"
+                f"{path}, which holds the password of the database, is missing. "
+                "Restore that file, or use another --destination"
             )
+        # Not derived from the directory, which may be moved and then used again
+        config = config.model_copy(update={"install_id": secrets.token_hex(4)})
+        _check_new(config, volumes)
         return config
 
     env = read_env(path)
@@ -157,10 +187,10 @@ def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
             f"The installation in {config.data_dir} keeps its data in "
             f"{env['SAPO_STORAGE']}. Run this command {change} --use-volumes"
         )
-    if _is_older(config.version, env["ARTIFACTORY_VERSION"]):
-        raise DockerError(
-            f"Artifactory {env['ARTIFACTORY_VERSION']} is installed, and its database "
-            f"does not work with the older version {config.version}"
-        )
     backup = f"artifactory_{VolumeType.BACKUP}_{config.install_id}"
-    return config.model_copy(update={"has_backup_volume": backup in volumes})
+    config = config.model_copy(update={"has_backup_volume": backup in volumes})
+    if config.volumes[VolumeType.POSTGRESQL] in volumes:
+        _check_not_older(config.version, env["ARTIFACTORY_VERSION"])
+    else:  # it was never started
+        _check_new(config, volumes)
+    return config

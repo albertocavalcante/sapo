@@ -156,11 +156,17 @@ def test_update_keeps_version_and_port(tmp_path: Path) -> None:
 
 def test_downgrade_is_refused(tmp_path: Path) -> None:
     """An older version cannot use a newer database."""
-    write_files(new(tmp_path, version="7.10.0"))
+    config = new(tmp_path, version="7.10.0")
+    write_files(config)
+    volumes = config.volumes.values()
 
     with pytest.raises(DockerError, match=r"older version 7\.9\.9"):
-        new(tmp_path, version="7.9.9")
-    assert new(tmp_path, version="7.10.0").version == "7.10.0"
+        new(tmp_path, *volumes, version="7.9.9")
+    with pytest.raises(DockerError, match="not clear"):
+        new(tmp_path, *volumes, version="latest")
+    assert new(tmp_path, *volumes, version="7.10.0").version == "7.10.0"
+    # Nothing has been stored yet
+    assert new(tmp_path, version="7.9.9").version == "7.9.9"
 
 
 @pytest.mark.parametrize("named", [True, False])
