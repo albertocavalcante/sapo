@@ -5,7 +5,7 @@ configVersion: 1
 shared:
   security:
     # Join key for secure communication between services
-    # Generated using: sapo generate-joinkey
+    # Generate one with: openssl rand -hex 32
     joinKey: "example123.aesgcm256.abc123def456ghi789jkl012mno345pqr678stu901vwx234yz"
   
   node:
@@ -24,7 +24,7 @@ shared:
     driver: org.postgresql.Driver
     url: jdbc:postgresql://postgres:5432/artifactory
     username: artifactory
-    # Password should be encrypted using sapo encrypt-password
+    # Artifactory encrypts this when it starts
     password: example123.aesgcm256.encryptedPasswordHere
     
     # For development/testing, you can use Derby instead:
