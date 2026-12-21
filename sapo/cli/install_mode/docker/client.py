@@ -24,7 +24,11 @@ class DockerClient:
         if docker is None:
             raise DockerError("Docker is not installed or not on PATH")
         result = subprocess.run(  # noqa: S603  # nosec B603
-            [docker, *args], capture_output=True, text=True, check=False
+            [docker, *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
         if result.returncode != 0:
             raise DockerError(

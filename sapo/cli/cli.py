@@ -348,12 +348,13 @@ def volume_create(
                 VolumeType.POSTGRESQL: {"size": db_size},
             },
         )
-        console.print("[green]Successfully created Docker volumes:[/]")
-        volume_manager.display_volumes()
-
+    console.print("[green]Successfully created Docker volumes[/]")
     console.print("\n[bold]Add this to your docker-compose.yml under 'volumes:'[/]")
     compose_volumes = volume_manager.generate_compose_volumes(volumes)
     console.print(yaml.dump(compose_volumes, default_flow_style=False))
+
+    with _exit_on_docker_error("Volumes were created, but could not be listed"):
+        volume_manager.display_volumes()
 
 
 @volume_app.command(name="delete")

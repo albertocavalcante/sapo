@@ -31,12 +31,19 @@ HELPER_IMAGE = "alpine"
 
 # Helper container scripts. File names arrive as "$1", never as script text.
 BACKUP_SCRIPT = 'tar {flags} "/backup/$1" -C /source .'
-# Read the whole archive before touching the target, so a bad one changes nothing
-RESTORE_SCRIPT = (
-    'tar {list_flags} "/backup/$1" > /dev/null'
-    " && rm -rf /target/* /target/.[!.]*"
-    ' && tar {extract_flags} "/backup/$1" -C /target'
-)
+# Extract next to the old data and replace it only when that worked. The last copy
+# has nothing left to copy except the owner and mode of the volume itself.
+RESTORE_SCRIPT = """
+set -e
+new=/target/.sapo-restore
+rm -rf "$new"
+mkdir "$new"
+tar {flags} "/backup/$1" -C "$new" || {{ rm -rf "$new"; exit 1; }}
+find /target -mindepth 1 -maxdepth 1 ! -name .sapo-restore -exec rm -rf {{}} +
+find "$new" -mindepth 1 -maxdepth 1 -exec mv {{}} /target/ \\;
+cp -a "$new/." /target/
+rmdir "$new"
+"""
 USAGE_SCRIPT = "du -sh /volume/* /volume/.[!.]* 2>/dev/null || true"
 
 
@@ -125,6 +132,9 @@ class VolumeManager:
         self.volume_prefix = volume_prefix
         self.docker = docker or DockerClient()
 
+    def _volume_name(self, volume_type: VolumeType, suffix: str) -> str:
+        return f"{self.volume_prefix}_{volume_type.value}_{suffix}"
+
     def _names(self) -> list[str]:
         return self.docker.run(
             "volume", "ls", "--quiet", "--filter", f"name={self.volume_prefix}"
@@ -168,7 +178,7 @@ class VolumeManager:
         Returns:
             str: Name of created volume
         """
-        name = f"{self.volume_prefix}_{volume_type.value}_{name_suffix or _timestamp()}"
+        name = self._volume_name(volume_type, name_suffix or _timestamp())
         options = dict(driver_opts or {})
 
         if host_path:
@@ -266,6 +276,9 @@ class VolumeManager:
                 mounts={volume_name: "/source", str(backup_path): "/backup"},
             )
 
+        if not backup_file.is_file():
+            raise DockerError(f"Docker cannot write to {backup_path} on this computer")
+
         metadata_file = backup_path / f"{stem}_metadata.json"
         metadata_file.write_text(volume.model_dump_json(by_alias=True, indent=2))
         self.console.print(f"[green]Volume metadata saved to:[/] {metadata_file}")
@@ -282,13 +295,13 @@ class VolumeManager:
         backup_file = backup_file.absolute()
         if not backup_file.is_file():
             raise DockerError(f"Backup file not found: {backup_file}")
+        # `docker run -v` would silently create a missing volume, or accept a path
+        self._inspect(volume_name)
 
         gzip = "z" if backup_file.suffix in {".gz", ".tgz"} else ""
         with self.console.status(f"Restoring to {volume_name}..."):
             self._run_script(
-                RESTORE_SCRIPT.format(
-                    list_flags=f"-t{gzip}f", extract_flags=f"-x{gzip}f"
-                ),
+                RESTORE_SCRIPT.format(flags=f"-x{gzip}f"),
                 backup_file.name,
                 mounts={volume_name: "/target", str(backup_file.parent): "/backup"},
             )
@@ -416,7 +429,7 @@ class VolumeManager:
                     host_path=(host_paths or {}).get(volume_type),
                     display_name=f"Artifactory {volume_type.value}{display_suffix}",
                 )
-        except DockerError:
+        except (DockerError, OSError):
             for name in set(volumes.values()) - existing:
                 self._discard(name)
             raise
@@ -440,7 +453,12 @@ class VolumeManager:
         """
         backup_file = self.backup_volume(source_volume, temp_dir, compress=True)
         self.restore_volume(backup_file, target_volume)
-        backup_file.unlink()
+        try:
+            backup_file.unlink()
+        except OSError as e:
+            self.console.print(
+                f"[yellow]Could not remove temporary backup: {escape(str(e))}[/]"
+            )
 
     def import_directory(
         self,
@@ -461,10 +479,12 @@ class VolumeManager:
             str: Name of the volume
         """
         source_path = source_path.absolute()
-        existing = set(self._names())
+        name_suffix = name_suffix or f"imported_{_timestamp()}"
+        if self._volume_name(volume_type, name_suffix) in self._names():
+            raise DockerError(f"A {volume_type} volume named {name_suffix} exists")
         name = self.create_volume(
             volume_type,
-            name_suffix or f"imported_{_timestamp()}",
+            name_suffix,
             driver=driver,
             labels={
                 f"{LABEL_PREFIX}.migrated-from": str(source_path),
@@ -479,8 +499,7 @@ class VolumeManager:
                     mounts={name: "/target", str(source_path): "/source"},
                 )
         except DockerError:
-            if name not in existing:
-                self._discard(name)
+            self._discard(name)
             raise
         self.console.print(f"[green]Imported {source_path} to:[/] {name}")
         return name

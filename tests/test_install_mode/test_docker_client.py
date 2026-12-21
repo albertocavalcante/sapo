@@ -39,6 +39,13 @@ def test_failure_explains_itself(
         DockerClient().run("volume", "ls")
 
 
+def test_undecodable_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """File names in another encoding do not crash the command."""
+    install_docker(tmp_path, r"printf 'caf\351'", monkeypatch)
+
+    assert DockerClient().run("run") == "caf\ufffd"
+
+
 def test_missing_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing executable is the same kind of error."""
     monkeypatch.setenv("PATH", str(tmp_path))

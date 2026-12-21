@@ -235,6 +235,81 @@ class TestBackupAndRestore:
 
         assert docker.files("prod") == {"db": "precious"}
 
+    def test_truncated_backup_leaves_target_alone(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """A partly readable backup is not enough to replace the data."""
+        docker.add_volume("source", a="1" * 5000, b="2" * 5000)
+        docker.add_volume("prod", db="precious")
+        backup = manager.backup_volume("source", tmp_path)
+        backup.write_bytes(backup.read_bytes()[:9000])
+
+        with pytest.raises(DockerError):
+            manager.restore_volume(backup, "prod")
+
+        assert docker.files("prod") == {"db": "precious"}
+
+    def test_restore_keeps_the_mode_of_the_volume(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """PostgreSQL refuses a data directory that others can read."""
+        docker.add_volume("source", a="1").chmod(0o700)
+        target = docker.add_volume("target")
+
+        manager.restore_volume(manager.backup_volume("source", tmp_path), "target")
+
+        assert target.stat().st_mode & 0o777 == 0o700
+
+    @pytest.mark.parametrize("absolute", [True, False])
+    def test_restore_needs_an_existing_volume(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        absolute: bool,
+    ) -> None:
+        """A mistyped name or a host directory is not a target."""
+        host = tmp_path / "host"
+        host.mkdir()
+        (host / "file").touch()
+        docker.add_volume("source", a="1")
+        backup = manager.backup_volume("source", tmp_path)
+
+        with pytest.raises(DockerError, match="no such volume"):
+            manager.restore_volume(backup, str(host) if absolute else "typo")
+
+        assert (host / "file").exists()
+        assert list(docker.labels) == ["source"]
+
+    def test_backup_that_never_arrives_is_an_error(
+        self, manager: VolumeManager, tmp_path: Path, docker: FakeDocker
+    ) -> None:
+        """Docker may run on a machine that does not share this directory."""
+        docker.add_volume("v")
+        docker.skip_scripts = True
+
+        with pytest.raises(DockerError, match="cannot write"):
+            manager.backup_volume("v", tmp_path)
+
+    def test_migrate_survives_a_stuck_temporary_file(
+        self,
+        docker: FakeDocker,
+        manager: VolumeManager,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The data has moved, so failing to clean up is only a warning."""
+        docker.add_volume("a", x="1")
+        docker.add_volume("b")
+
+        def refuse(_: Path) -> None:
+            raise PermissionError("not yours")
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+        manager.migrate_data("a", "b", tmp_path / "temp")
+
+        assert docker.files("b") == {"x": "1"}
+
     def test_restore_to_new_volume(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:
@@ -318,23 +393,27 @@ class TestImport:
         assert labels is not None
         assert labels[f"{LABEL}.migrated-from"] == str(source)
 
-    @pytest.mark.parametrize("existed", [True, False])
-    def test_failure_keeps_existing_volume(
-        self,
-        docker: FakeDocker,
-        manager: VolumeManager,
-        tmp_path: Path,
-        existed: bool,
+    def test_failure_removes_the_volume(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:
-        """Only a volume made by this import is removed."""
-        if existed:
-            docker.add_volume("artifactory_data_x", db="precious")
+        """A half-imported volume is not left behind."""
         docker.failures["cp -a"] = "disk full"
 
         with pytest.raises(DockerError, match="disk full"):
             manager.import_directory(tmp_path, VolumeType.DATA, "x")
 
-        assert ("artifactory_data_x" in docker.labels) is existed
+        assert docker.labels == {}
+
+    def test_existing_volume_is_refused(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Importing never overwrites files in another volume."""
+        docker.add_volume("artifactory_data_x", db="precious")
+
+        with pytest.raises(DockerError, match="exists"):
+            manager.import_directory(tmp_path, VolumeType.DATA, "x")
+
+        assert docker.files("artifactory_data_x") == {"db": "precious"}
 
 
 class TestUsage:

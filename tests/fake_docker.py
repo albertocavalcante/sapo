@@ -17,6 +17,7 @@ class FakeDocker(DockerClient):
         self.root = root
         self.labels: dict[str, dict[str, str] | None] = {}
         self.calls: list[tuple[str, ...]] = []
+        self.skip_scripts = False
         self.failures: dict[str, str] = {}
         """Error message by a string that the failing command contains."""
 
@@ -86,6 +87,8 @@ class FakeDocker(DockerClient):
             mounts[target] = source if is_path else str(self.add_volume(source))
             args = args[2:]
         assert args[0] == "alpine"
+        if self.skip_scripts:
+            return ""
         if args[1] == "du":
             [host] = mounts.values()
             total = sum(p.stat().st_size for p in Path(host).rglob("*") if p.is_file())

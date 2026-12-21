@@ -21,13 +21,14 @@ def test_commands_succeed(docker: FakeDocker, tmp_path: Path) -> None:
     """Each command does its job and exits with 0."""
     (tmp_path / "source").mkdir()
     (tmp_path / "source" / "a").write_text("1")
-    data = "artifactory_data_x"
+    data = "artifactory_data_y"
+    docker.add_volume("other")
 
     assert volume("list") == (0, "No Artifactory volumes found.")
     assert volume("create", "-n", "x")[0] == 0
     assert "Artifactory Docker Volumes" in volume("list")[1]
     source = str(tmp_path / "source")
-    assert volume("import-path", "-s", source, "-t", "data", "--suffix", "x")[0] == 0
+    assert volume("import-path", "-s", source, "-t", "data", "--suffix", "y")[0] == 0
     assert volume("analyze", "-n", data)[0] == 0
     assert volume("backup", "-n", data, "-o", str(tmp_path))[0] == 0
     [backup] = tmp_path.glob("*.tar")

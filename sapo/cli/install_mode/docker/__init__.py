@@ -228,7 +228,6 @@ async def install_docker(
                 console.print(
                     "[green]Successfully created Docker volumes for Artifactory![/]"
                 )
-                volume_manager.display_volumes()
 
             except Exception as e:
                 console.print(f"[bold red]Error creating Docker volumes:[/] {e}")
