@@ -1,7 +1,7 @@
 """Archive extraction that never writes outside the destination."""
 
 import lzma
-import os.path
+import os
 import shutil
 import stat
 import tarfile
@@ -127,7 +127,7 @@ def _extract_zip_member(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     # Replace links and read-only files instead of writing through them
-    target.unlink(missing_ok=True)
+    _remove(target)
 
     mode = member.external_attr >> 16  # zero when the zip has no Unix attributes
     if stat.S_ISLNK(mode):
@@ -141,6 +141,18 @@ def _extract_zip_member(
         shutil.copyfileobj(source, output)
     if permissions := mode & 0o777:
         target.chmod(permissions)
+
+
+def _remove(path: Path) -> None:
+    """Remove a file that may be read-only, or a link."""
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        # Only Windows refuses because of the file itself, not its directory
+        if os.name != "nt" or path.is_symlink():
+            raise
+        path.chmod(stat.S_IWRITE)
+        path.unlink()
 
 
 def _require_inside(dest: Path, path: Path, name: str) -> None:
