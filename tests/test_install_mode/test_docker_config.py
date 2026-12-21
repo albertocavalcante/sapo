@@ -159,6 +159,8 @@ def test_downgrade_is_refused(tmp_path: Path) -> None:
     config = new(tmp_path, version="7.10.0")
     write_files(config)
     volumes = config.volumes.values()
+    for directory in config.directories.values():
+        directory.mkdir()
 
     with pytest.raises(DockerError, match=r"older version 7\.9\.9"):
         new(tmp_path, *volumes, version="7.9.9")

@@ -75,7 +75,9 @@ def test_info_command(mock_show_info: mock.MagicMock) -> None:
     assert config_arg.version == DEFAULT_VERSION
 
 
-@pytest.mark.parametrize("command", [["install", "-y"], ["install", "-y", "--mode", "docker"], ["info"]])
+@pytest.mark.parametrize(
+    "command", [["install", "-y"], ["install", "-y", "--mode", "docker"], ["info"]]
+)
 def test_bad_version_is_a_clean_error(command: list[str]) -> None:
     result = runner.invoke(app, [*command, "--version", "1.0"])
     assert result.exit_code == 2

@@ -296,6 +296,38 @@ def test_deleted_database(
     assert database(tmp_path) not in docker.labels
 
 
+@pytest.mark.parametrize("options", [[], ["--use-volumes"]])
+def test_deleted_data(docker: FakeDocker, tmp_path: Path, options: list[str]) -> None:
+    """The database would refer to artifacts that are gone."""
+    install(tmp_path, *options)
+    if options:
+        docker.run("volume", "rm", database(tmp_path).replace("postgresql", "data"))
+    else:
+        (tmp_path / "data").rmdir()
+    docker.calls.clear()
+
+    code, output = install(tmp_path, *options)
+
+    assert code == 1
+    assert "is missing, but the database" in output
+    assert COMPOSE_UP not in docker.calls
+
+
+def test_hidden_macos_files(docker: FakeDocker, tmp_path: Path) -> None:
+    """Finder creates them, and only PostgreSQL refuses to start with them."""
+    data, db = tmp_path / "data", tmp_path / "db"
+    for path in (data, db):
+        path.mkdir()
+        (path / ".DS_Store").touch()
+
+    refused = install(tmp_path / "x", "--use-volumes", f"--db-path={db}")
+
+    assert refused[0] == 1
+    assert "is not empty" in refused[1]
+    assert install(tmp_path / "x", "--use-volumes", f"--data-path={data}")[0] == 0
+    assert docker.labels
+
+
 def test_shell_cannot_override_the_settings(
     docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

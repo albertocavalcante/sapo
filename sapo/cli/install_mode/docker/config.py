@@ -138,10 +138,28 @@ def _check_unused(config: DockerConfig, volumes: Collection[str]) -> None:
             )
         new += config.directories.values()
     for path in new:
-        if path.exists() and any(p.name != ".DS_Store" for p in path.iterdir()):
+        files = {p.name for p in path.iterdir()} if path.exists() else set[str]()
+        if path != config.host_paths.get(VolumeType.POSTGRESQL):
+            files.discard(".DS_Store")  # PostgreSQL does not accept it
+        if files:
             raise DockerError(
                 f"{path} is not empty, and its files do not belong to the database of "
                 "this installation. Use an empty directory, such as a new one in it"
+            )
+
+
+def _check_complete(config: DockerConfig, volumes: Collection[str]) -> None:
+    """Refuse to put empty storage next to a database that refers to files."""
+    for volume_type in (VolumeType.DATA, VolumeType.ETC):
+        directory = config.directories.get(volume_type)
+        is_there = (
+            directory.exists() if directory else config.volumes[volume_type] in volumes
+        )
+        if not is_there:
+            raise DockerError(
+                f"{directory or config.volumes[volume_type]} is missing, but the "
+                "database of this installation exists. Restore it from a backup, or "
+                "use another --destination"
             )
 
 
@@ -196,5 +214,6 @@ def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
     config = config.model_copy(update={"has_backup_volume": backup in volumes})
     if config.volumes[VolumeType.POSTGRESQL] in volumes:
         _check_not_older(config.version, env["ARTIFACTORY_VERSION"])
+        _check_complete(config, volumes)
     _check_unused(config, volumes)
     return config

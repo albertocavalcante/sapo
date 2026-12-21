@@ -76,7 +76,7 @@ sapo install --mode docker --no-start
 
 **Backups** need `docker/.env` and the `etc` directory or volume as well as the data: without them, the database cannot be opened. Stop Artifactory first with `docker compose stop`.
 
-**Several installations** can run side by side with a different `--destination` and `--port`. You can move the directory of an installation: run `sapo install` for its new place afterwards. Do not copy it, because the copy would use the same database.
+**Several installations** can run side by side with a different `--destination` and `--port`. You can move the directory of an installation: run `sapo install` for its new place afterwards. Directories that you chose with options such as `--data-path` must stay where they are. Do not copy it, because the copy would use the same database.
 
 **Volume sizes**: options such as `--data-size` need a `--volume-driver` that supports them. Docker's default driver does not limit sizes, so sapo rejects them there.
 
