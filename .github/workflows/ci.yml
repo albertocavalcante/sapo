@@ -1,5 +1,8 @@
 name: CI
 
+# The Quality workflow lints, checks types and requires coverage on Linux.
+# This one covers other systems, known vulnerabilities and packaging.
+
 on:
   push:
     branches: [main]
@@ -11,185 +14,103 @@ on:
       - "**/*.md"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # Prevent redundant workflow runs
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 env:
   PYTHON_VERSION: "3.13"
   POETRY_VERSION: "2.1.1"
+  BANDIT_VERSION: "1.9.4"
+  SAFETY_VERSION: "3.8.1"
 
 jobs:
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-
-      - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
-
-      - name: Install dependencies
-        run: poetry install --no-interaction
-
-      - name: Run linting
-        run: |
-          poetry run ruff check .
-          poetry run ruff format --check .
-
   test:
-    name: Test
-    needs: lint
+    name: Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        include:
-          - os: ubuntu-latest
-            venv-path: .venv/bin/activate
-          - os: windows-latest
-            venv-path: .venv/Scripts/activate
-          - os: macos-latest
-            venv-path: .venv/bin/activate
-
-    defaults:
-      run:
-        shell: bash
-
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Set up Python
-        id: setup-python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
-
-      - name: Configure Poetry
-        run: |
-          poetry config virtualenvs.in-project true
-          poetry config virtualenvs.create true
-
-      # Cache the poetry dependencies to avoid reinstalling for each job
-      - name: Load cached venv
-        id: cached-poetry-dependencies
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .venv
-          key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
-          restore-keys: |
-            venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+        run: pipx install --python "$PYTHON" "poetry==$POETRY_VERSION"
 
       - name: Install dependencies
-        if: steps.cached-poetry-dependencies.outputs.cache-hit != 'true'
-        run: poetry install --no-interaction --no-root
-
-      - name: Install project
         run: poetry install --no-interaction
 
       - name: Run tests with coverage
         run: poetry run pytest --cov=sapo --cov-report=xml
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@671740ac38dd9b0130fbe1cec585b89eea48d3de # v5.5.2
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
           fail_ci_if_error: true
-          verbose: true
-          name: sapo-${{ matrix.os }}-${{ env.PYTHON_VERSION }}
+          name: sapo-${{ matrix.os }}
           flags: unittests
-          env_vars: OS,python-version
 
   security:
     name: Security
-    needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
 
-      - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
+      - name: Look for insecure code
+        run: pipx run --spec "bandit==$BANDIT_VERSION" bandit --recursive sapo
 
-      - name: Install dependencies
-        run: poetry install --no-interaction
-
-      - name: Run Bandit security checks
-        run: poetry run bandit -r sapo
-
-      - name: Run Safety dependency checks
-        run: poetry run safety --key ${{ secrets.SAFETY_API_KEY }} --stage cicd scan
+      # Safety runs in its own environment. As a dependency of this project it
+      # would bring its own vulnerable dependencies into the lock file.
+      - name: Look for vulnerable dependencies
+        env:
+          SAFETY_API_KEY: ${{ secrets.SAFETY_API_KEY }}
+          PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          pipx run --python "$PYTHON" --spec "safety==$SAFETY_VERSION" \
+            safety --stage cicd scan
 
   build:
     name: Build
-    needs: [test, security]
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-
-    defaults:
-      run:
-        shell: bash
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
-
-      - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
-        with:
-          version: ${{ env.POETRY_VERSION }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-          installer-parallel: true
-
-      - name: Configure Poetry
-        run: |
-          poetry config virtualenvs.in-project true
-          poetry config virtualenvs.create true
+          persist-credentials: false
 
       - name: Build package
-        run: poetry build
+        run: pipx run "poetry==$POETRY_VERSION" build
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
-          name: dist-${{ matrix.os }}
+          name: dist
           path: dist/
