@@ -5,6 +5,7 @@ from pathlib import Path
 
 import requests
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
@@ -38,30 +39,22 @@ def verify_checksum(file_path: Path, expected_checksum_url: str) -> bool:
         bool: True if checksum verification passed, False otherwise
     """
     try:
-        # Calculate SHA256 of the file
         calculated_checksum = calculate_sha256(file_path)
-        if not calculated_checksum:
-            console.print("[red]Failed to calculate checksum[/]")
-            return False
-
-        # Get expected checksum from the server
-        response = requests.get(expected_checksum_url, timeout=30)  # 30 seconds timeout
-        if not response.ok:
-            console.print("[red]Failed to download checksum file[/]")
-            return False
-
-        expected_checksum = response.text.strip()
-
-        # Compare checksums
-        if calculated_checksum != expected_checksum:
-            console.print("[red]Checksum mismatch![/]")
-            console.print(f"Expected: {expected_checksum}")
-            console.print(f"Got:      {calculated_checksum}")
-            return False
-
-        console.print("[green]Checksum verification passed[/]")
-        return True
-
-    except Exception as e:
-        console.print(f"[red]Error verifying checksum: {e!s}[/]")
+        response = requests.get(expected_checksum_url, timeout=30)
+    except (OSError, requests.RequestException) as e:
+        console.print(f"[red]Error verifying checksum: {escape(str(e))}[/]")
         return False
+
+    if not response.ok:
+        console.print("[red]Failed to download checksum file[/]")
+        return False
+
+    expected_checksum = response.text.strip()
+    if calculated_checksum != expected_checksum:
+        console.print("[red]Checksum mismatch![/]")
+        console.print(f"Expected: {escape(expected_checksum)}")
+        console.print(f"Got:      {calculated_checksum}")
+        return False
+
+    console.print("[green]Checksum verification passed[/]")
+    return True

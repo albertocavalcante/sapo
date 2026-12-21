@@ -1,9 +1,12 @@
 """Tests for download utilities."""
 
+import errno
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
 from sapo.cli.download import ProgressTracker, download_file
@@ -102,3 +105,50 @@ def test_download_file_dest_permission_error(tmp_path: Path) -> None:
         assert not dest_path.exists()
     finally:
         dest_dir.chmod(0o444)  # Set back to read-only
+
+
+@patch("requests.get")
+def test_download_across_filesystems_and_over_existing_file(
+    mock_get: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The temporary file is beside the destination, so nothing crosses devices."""
+    mock_response = MagicMock()
+    mock_response.headers = {"content-length": "3"}
+    mock_response.iter_content.return_value = [b"new"]
+    mock_get.return_value.__enter__.return_value = mock_response
+
+    def refuse_cross_device(move: Callable[[Path, Path], Path]) -> Callable[..., Path]:
+        def checked(self: Path, target: Path) -> Path:
+            if self.parent != Path(target).parent:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return move(self, target)
+
+        return checked
+
+    monkeypatch.setattr(Path, "replace", refuse_cross_device(Path.replace))
+    monkeypatch.setattr(Path, "rename", refuse_cross_device(Path.rename))
+
+    dest = tmp_path / "out" / "a.tar.gz"
+    dest.parent.mkdir()
+    dest.write_bytes(b"old")
+    assert download_file("http://example.com/a", dest)
+    assert dest.read_bytes() == b"new"
+    assert list(dest.parent.iterdir()) == [dest]
+
+
+@patch("requests.get")
+def test_interrupted_download_leaves_nothing_behind(
+    mock_get: mock.MagicMock, tmp_path: Path
+) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b"half"
+        raise KeyboardInterrupt
+
+    mock_response = MagicMock()
+    mock_response.headers = {"content-length": "8"}
+    mock_response.iter_content.return_value = chunks()
+    mock_get.return_value.__enter__.return_value = mock_response
+
+    with pytest.raises(KeyboardInterrupt):
+        download_file("http://example.com/a", tmp_path / "a")
+    assert list(tmp_path.iterdir()) == []

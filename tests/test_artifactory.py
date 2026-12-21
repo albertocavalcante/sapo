@@ -1,13 +1,20 @@
 """Tests for Artifactory installation."""
 
+import hashlib
+import signal
+import tarfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest import mock
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 import typer
 
-from sapo.cli.archive import ArchiveError
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 from sapo.cli.artifactory import (
     ArtifactoryConfig,
     ArtifactoryPackage,
@@ -112,96 +119,153 @@ def test_artifactory_config_validation() -> None:
         assert config.version == version
 
 
-@patch("typer.confirm")
-@patch("sapo.cli.artifactory.download_file")
-@patch("sapo.cli.artifactory.extract_archive")
-@patch("sapo.cli.artifactory.verify_checksum")
-@patch("sapo.cli.artifactory.setup_signal_handlers")
-@patch("sapo.cli.artifactory.register_temp_file")
-def test_install_artifactory_success(
-    mock_register_temp: mock.MagicMock,
-    mock_setup_signals: mock.MagicMock,
-    mock_verify_checksum: mock.MagicMock,
-    mock_extract: mock.MagicMock,
-    mock_download: mock.MagicMock,
-    mock_confirm: mock.MagicMock,
-    tmp_path: Path,
+class FakeServer:
+    """Stands in for `requests.get`: serves one archive and its checksum."""
+
+    def __init__(self, archive: bytes, checksum: str | None = None) -> None:
+        self.archive = archive
+        self.checksum = checksum or hashlib.sha256(archive).hexdigest()
+        self.on_checksum: Callable[[], None] = lambda: None
+
+    def get(self, url: str, **_options: object) -> MagicMock:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.ok = True
+        if url.endswith(".sha256"):
+            self.on_checksum()
+            response.text = self.checksum
+        else:
+            response.headers = {"content-length": str(len(self.archive))}
+            response.iter_content.return_value = [self.archive]
+        return response
+
+
+def make_archive(directory: Path) -> bytes:
+    """A real, tiny tar.gz in the layout the installer extracts."""
+    source = directory / "src"
+    (source / "artifactory-oss-7.98.17").mkdir(parents=True)
+    (source / "artifactory-oss-7.98.17" / "README").write_text("hello")
+    archive = directory / "made.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source / "artifactory-oss-7.98.17", arcname="artifactory-oss-7.98.17")
+    return archive.read_bytes()
+
+
+@pytest.fixture
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeServer:
+    fake = FakeServer(make_archive(tmp_path))
+    monkeypatch.setattr("requests.get", fake.get)
+    monkeypatch.setattr("requests.head", lambda *_a, **_k: MagicMock(status_code=200))
+    return fake
+
+
+def install(
+    dest: Path, keep_archive: bool = False, verify_checksum_enabled: bool = True
 ) -> None:
-    """Test successful Artifactory installation."""
-    # Mock user confirmations
-    mock_confirm.return_value = True
-
-    # Mock successful operations
-    mock_download.return_value = True
-    mock_verify_checksum.return_value = True
-
-    # Run installation
     install_artifactory(
         version="7.98.17",
-        platform=Platform.DARWIN,
-        destination=tmp_path,
-        verify_checksum_enabled=True,
-        verbose=False,
+        platform=Platform.LINUX,
+        destination=dest,
+        keep_archive=keep_archive,
+        verify_checksum_enabled=verify_checksum_enabled,
+        non_interactive=True,
     )
 
-    # Verify all expected functions were called
-    mock_setup_signals.assert_called_once()
-    mock_confirm.assert_called_once()
-    mock_download.assert_called_once()
-    mock_verify_checksum.assert_called_once()
-    mock_extract.assert_called_once()
-    mock_register_temp.assert_called_once()
+
+def archive_in(dest: Path) -> Path:
+    return dest / "jfrog-artifactory-oss-7.98.17-linux.tar.gz"
 
 
-@patch("typer.confirm")
-def test_install_artifactory_user_cancelled(
-    mock_confirm: mock.MagicMock, tmp_path: Path
+def leftovers(dest: Path) -> list[str]:
+    return sorted(p.name for p in dest.iterdir() if p.name != "artifactory-oss-7.98.17")
+
+
+@pytest.mark.usefixtures("server")
+def test_install_extracts_and_removes_archive(tmp_path: Path) -> None:
+    dest = tmp_path / "dest"
+    install(dest)
+    assert (dest / "artifactory-oss-7.98.17" / "README").read_text() == "hello"
+    assert leftovers(dest) == []
+
+
+@pytest.mark.usefixtures("server")
+def test_install_keep_archive(tmp_path: Path) -> None:
+    dest = tmp_path / "dest"
+    install(dest, keep_archive=True)
+    assert leftovers(dest) == [archive_in(dest).name]
+
+
+@pytest.mark.usefixtures("server")
+def test_install_asks_before_downloading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test Artifactory installation cancelled by user."""
-    mock_confirm.return_value = False
-
+    monkeypatch.setattr("typer.confirm", lambda *_a, **_k: False)
     with pytest.raises(typer.Exit):
         install_artifactory(
-            version="7.98.17", platform=Platform.DARWIN, destination=tmp_path
+            version="7.98.17", platform=Platform.LINUX, destination=tmp_path / "dest"
         )
+    assert not (tmp_path / "dest").exists()
 
 
-@patch("typer.confirm")
-@patch("sapo.cli.artifactory.download_file")
-def test_install_artifactory_download_failed(
-    mock_download: mock.MagicMock, mock_confirm: mock.MagicMock, tmp_path: Path
+def test_install_download_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test Artifactory installation with download failure."""
-    mock_confirm.return_value = True
-    mock_download.return_value = False
+    def refuse(*_a: object, **_k: object) -> None:
+        raise requests.ConnectionError("refused")
 
+    monkeypatch.setattr("requests.get", refuse)
+    monkeypatch.setattr("requests.head", refuse)
     with pytest.raises(typer.Exit):
-        install_artifactory(
-            version="7.98.17", platform=Platform.DARWIN, destination=tmp_path
-        )
+        install(tmp_path / "dest")
+    assert leftovers(tmp_path / "dest") == []
 
 
-@patch("typer.confirm")
-@patch("sapo.cli.artifactory.download_file")
-@patch("sapo.cli.artifactory.verify_checksum")
-def test_install_artifactory_checksum_failed(
-    mock_verify_checksum: mock.MagicMock,
-    mock_download: mock.MagicMock,
-    mock_confirm: mock.MagicMock,
-    tmp_path: Path,
+@pytest.mark.parametrize("keep_archive", [False, True])
+def test_failed_checksum_always_removes_archive(
+    tmp_path: Path, server: FakeServer, keep_archive: bool
 ) -> None:
-    """Test Artifactory installation with checksum verification failure."""
-    mock_confirm.return_value = True
-    mock_download.return_value = True
-    mock_verify_checksum.return_value = False
-
+    server.checksum = "0" * 64
     with pytest.raises(typer.Exit):
-        install_artifactory(
-            version="7.98.17",
-            platform=Platform.DARWIN,
-            destination=tmp_path,
-            verify_checksum_enabled=True,
-        )
+        install(tmp_path / "dest", keep_archive=keep_archive)
+    assert leftovers(tmp_path / "dest") == []
+
+
+def test_checksum_can_be_skipped(tmp_path: Path, server: FakeServer) -> None:
+    server.checksum = "0" * 64
+    install(tmp_path / "dest", verify_checksum_enabled=False)
+    assert (tmp_path / "dest" / "artifactory-oss-7.98.17").is_dir()
+
+
+def test_extract_failure_removes_archive(tmp_path: Path, server: FakeServer) -> None:
+    server.archive = b"not an archive"
+    server.checksum = hashlib.sha256(server.archive).hexdigest()
+    with pytest.raises(typer.Exit):
+        install(tmp_path / "dest")
+    assert leftovers(tmp_path / "dest") == []
+
+
+@pytest.mark.parametrize(("keep_archive", "expected"), [(True, True), (False, False)])
+def test_interrupt_respects_keep(
+    tmp_path: Path, server: FakeServer, keep_archive: bool, expected: bool
+) -> None:
+    def interrupt() -> None:
+        raise KeyboardInterrupt
+
+    server.on_checksum = interrupt
+    dest = tmp_path / "dest"
+    with pytest.raises(KeyboardInterrupt):
+        install(dest, keep_archive=keep_archive)
+    assert archive_in(dest).exists() is expected
+    assert leftovers(dest) == ([archive_in(dest).name] if expected else [])
+
+
+def test_sigterm_cleans_up_like_ctrl_c(tmp_path: Path, server: FakeServer) -> None:
+    server.on_checksum = lambda: signal.raise_signal(signal.SIGTERM)
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt):
+        install(tmp_path / "dest")
+    assert leftovers(tmp_path / "dest") == []
+    assert signal.getsignal(signal.SIGTERM) == before
 
 
 @patch("requests.head")
@@ -222,7 +286,7 @@ def test_show_info_success(mock_head: mock.MagicMock, tmp_path: Path) -> None:
 @patch("requests.head")
 def test_show_info_failure(mock_head: mock.MagicMock, tmp_path: Path) -> None:
     """Test showing installation info with failed URL check."""
-    mock_head.side_effect = Exception("Network error")
+    mock_head.side_effect = requests.RequestException("Network [error]")
 
     config = ArtifactoryConfig(
         version="1.0.0", platform=Platform.DARWIN, dest_dir=tmp_path
@@ -248,7 +312,7 @@ def test_list_versions_success(
 @patch("sapo.cli.artifactory.get_available_versions")
 def test_list_versions_error(mock_get_versions: mock.MagicMock) -> None:
     """Test version listing with error."""
-    mock_get_versions.side_effect = Exception("Network error")
+    mock_get_versions.side_effect = requests.RequestException("Network error")
 
     with pytest.raises(typer.Exit):
         list_versions()
@@ -273,61 +337,3 @@ def test_get_default_dest_dir_linux() -> None:
     with patch("pathlib.Path.home", return_value=Path("/home/user")):
         path = get_default_dest_dir(Platform.LINUX)
         assert path == Path("/home/user/dev/tools")
-
-
-@patch("sapo.cli.artifactory.download_file")
-@patch("sapo.cli.artifactory.extract_archive")
-@patch("sapo.cli.artifactory.verify_checksum")
-@patch("sapo.cli.artifactory.setup_signal_handlers")
-@patch("sapo.cli.artifactory.register_temp_file")
-def test_install_artifactory_non_interactive(
-    mock_register_temp: mock.MagicMock,
-    mock_setup_signals: mock.MagicMock,
-    mock_verify_checksum: mock.MagicMock,
-    mock_extract: mock.MagicMock,
-    mock_download: mock.MagicMock,
-    tmp_path: Path,
-) -> None:
-    """Test non-interactive Artifactory installation."""
-    # Mock successful operations
-    mock_download.return_value = True
-    mock_verify_checksum.return_value = True
-
-    # Run installation in non-interactive mode
-    install_artifactory(
-        version="7.98.17",
-        platform=Platform.DARWIN,
-        destination=tmp_path,
-        verify_checksum_enabled=True,
-        non_interactive=True,
-        verbose=True,
-    )
-
-    # Verify all expected functions were called but not user confirmation
-    mock_setup_signals.assert_called_once()
-    mock_download.assert_called_once()
-    mock_verify_checksum.assert_called_once()
-    mock_extract.assert_called_once()
-    mock_register_temp.assert_called_once()
-
-
-@patch("typer.confirm")
-@patch("sapo.cli.artifactory.download_file")
-@patch("sapo.cli.artifactory.extract_archive")
-def test_install_artifactory_extract_failed(
-    mock_extract: mock.MagicMock,
-    mock_download: mock.MagicMock,
-    mock_confirm: mock.MagicMock,
-    tmp_path: Path,
-) -> None:
-    """Test Artifactory installation with extraction failure."""
-    mock_confirm.return_value = True
-    mock_download.return_value = True
-    mock_extract.side_effect = ArchiveError("Extraction error message")
-
-    with pytest.raises(typer.Exit):
-        install_artifactory(
-            version="7.98.17",
-            platform=Platform.DARWIN,
-            destination=tmp_path,
-        )

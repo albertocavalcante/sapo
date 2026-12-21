@@ -66,14 +66,14 @@ def install(
     version: str = typer.Option(
         "7.111.9", "--version", "-v", help="Artifactory version to install"
     ),
-    mode: InstallMode | None = typer.Option(
-        None, "--mode", "-m", help="Installation mode (docker, local, helm)"
+    mode: InstallMode = typer.Option(
+        InstallMode.LOCAL, "--mode", "-m", help="Installation mode"
     ),
-    platform: Platform = typer.Option(
-        Platform.DARWIN,
+    platform: Platform | None = typer.Option(
+        None,
         "--platform",
         "-p",
-        help="Platform to download (for local mode)",
+        help="Platform to download (local mode only, default: this machine's)",
     ),
     destination: Path | None = typer.Option(
         None,
@@ -83,7 +83,7 @@ def install(
         help="Destination directory (defaults to $HOME/dev/tools for local, $HOME/.jfrog/artifactory for docker)",
     ),
     port: int = typer.Option(
-        8082, "--port", help="External port for Docker or Helm installation"
+        8082, "--port", help="External port for Docker installation"
     ),
     keep_archive: bool = typer.Option(
         False,
@@ -163,12 +163,12 @@ def install(
 ) -> None:
     """Download and install JFrog Artifactory OSS.
 
-    Installs Artifactory using the specified installation mode (local, docker, or helm).
+    Installs Artifactory using the specified installation mode (local or docker).
     For local installation, it downloads the specified version, verifies its checksum,
     and extracts it to the destination directory.
     For Docker installation, it generates docker-compose files and configuration.
     """
-    if mode != InstallMode.DOCKER:
+    if mode == InstallMode.LOCAL:
         install_artifactory(
             version=version,
             platform=platform,

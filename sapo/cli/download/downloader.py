@@ -6,6 +6,7 @@ from pathlib import Path
 
 import requests
 from rich.console import Console
+from rich.markup import escape
 
 from sapo.cli.download.progress import ProgressTracker
 
@@ -24,22 +25,21 @@ def download_file(url: str, local_path: Path, timeout: int = 30) -> bool:
     Returns:
         bool: True if download was successful, False otherwise
     """
-    # Create parent directory if it doesn't exist
     try:
         local_path.parent.mkdir(parents=True, exist_ok=True)
-    except (OSError, PermissionError) as e:
+        # Beside the destination, so that the final replace never crosses filesystems.
+        with tempfile.NamedTemporaryFile(
+            dir=local_path.parent, prefix=f".{local_path.name}.", delete=False
+        ) as temp_file:
+            temp_path = Path(temp_file.name)
+    except OSError as e:
         console.print(
-            f"[bold red]Error creating directory {local_path.parent}: {e!s}[/]"
+            f"[bold red]Error creating {escape(str(local_path.parent))}: {escape(str(e))}[/]"
         )
         return False
 
-    # Use a temporary file during download
-    temp_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False) as temp_file:
-            temp_path = Path(temp_file.name)
-
-        console.print(f"[dim]URL: {url}[/dim]")
+        console.print(f"[dim]URL: {escape(url)}[/dim]")
         with requests.get(url, stream=True, timeout=timeout) as response:
             response.raise_for_status()
             total_size = int(response.headers.get("content-length", 0))
@@ -51,7 +51,7 @@ def download_file(url: str, local_path: Path, timeout: int = 30) -> bool:
 
             with (
                 ProgressTracker(
-                    f"Downloading {local_path.name}", total_size
+                    f"Downloading {escape(local_path.name)}", total_size
                 ) as progress,
                 temp_path.open("wb") as f,
             ):
@@ -60,22 +60,19 @@ def download_file(url: str, local_path: Path, timeout: int = 30) -> bool:
                         f.write(chunk)
                         progress.update(len(chunk))
 
-        # Move the temp file to the final destination
-        try:
-            temp_path.rename(local_path)
-            return True
-        except (OSError, PermissionError) as e:
-            console.print(f"[bold red]Error moving file to {local_path}: {e!s}[/]")
-            return False
-
-    except requests.exceptions.RequestException as e:
+        temp_path.replace(local_path)
+    except requests.RequestException as e:
         error_type = type(e).__name__.replace("Exception", "")
-        error_msg = str(e) or ""
-        console.print(f"[bold red]Error: {error_type} failed: {error_msg}[/]")
+        console.print(f"[bold red]Error: {error_type} failed: {escape(str(e))}[/]")
         return False
-
+    except OSError as e:
+        console.print(
+            f"[bold red]Error writing {escape(str(local_path))}: {escape(str(e))}[/]"
+        )
+        return False
     finally:
-        # Clean up temp file if it exists
-        if temp_path and temp_path.exists():
-            with contextlib.suppress(PermissionError):
-                temp_path.unlink(missing_ok=True)
+        # Also runs on Ctrl+C: a partial download never stays behind.
+        with contextlib.suppress(OSError):
+            temp_path.unlink(missing_ok=True)
+
+    return True

@@ -24,6 +24,29 @@ def test_parse_version_from_html() -> None:
     assert parse_version_from_html('<a href="../">../</a>') is None
     assert parse_version_from_html('<a href="alpha/">alpha/</a>') is None
     assert parse_version_from_html("not a link") is None
+    assert parse_version_from_html('<a href="/root/">root</a>') is None
+    assert parse_version_from_html('<a href="7.10.0-m001/">m</a>') is None
+
+
+def test_unexpected_directories_do_not_break_listing() -> None:
+    """Odd directory names are skipped; the rest is still sorted numerically."""
+    mock_response = MagicMock()
+    mock_response.text = "\n".join(
+        f'<a href="{name}/">{name}/</a>'
+        for name in ["7.9.0", "7.10.0-m001", "/root", "7.10.0", "", "latest", "7.9.0"]
+    )
+    with patch("requests.get", return_value=mock_response):
+        assert get_available_versions("http://example.com") == ["7.10.0", "7.9.0"]
+
+
+def test_remote_text_is_not_parsed_as_markup() -> None:
+    """A server-supplied header like `[red]` must reach the table as plain text."""
+    response = requests.Response()
+    response.status_code = 200
+    response.headers = CaseInsensitiveDict({"last-modified": "[bold]soon"})
+    with patch("requests.head", return_value=response):
+        _, timestamp, _ = get_package_info("http://example.com/package")
+    assert timestamp == r"\[bold]soon"
 
 
 def test_get_package_info_success() -> None:
