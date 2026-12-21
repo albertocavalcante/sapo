@@ -211,6 +211,15 @@ def make_archive(path: Path, entries: list[Entry]) -> Path:
 @pytest.mark.parametrize(
     "entries",
     [
+        pytest.param(
+            [
+                ("a", b"x", "file", 0o644),
+                ("link", b"../../outside", "symlink", 0o777),
+                ("link/evil", b"x", "file", 0o644),
+            ],
+            id="symlink-no-root",
+            marks=needs_symlinks,
+        ),
         pytest.param([("root/sub/../../../evil", b"x", "file", 0o644)], id="dotdot"),
         pytest.param(
             [("a", b"x", "file", 0o644), ("b/../../evil", b"x", "file", 0o644)],
@@ -394,3 +403,77 @@ def test_hard_link_to_missing_member_raises(tmp_path: Path) -> None:
 
     with pytest.raises(ArchiveError):
         extract_archive(archive, tmp_path / "dest")
+
+
+@needs_symlinks
+@pytest.mark.parametrize("suffix", [".tar.gz", ".zip"])
+def test_later_members_cannot_redirect_a_link(tmp_path: Path, suffix: str) -> None:
+    """A link that is safe when created stays inside the destination."""
+    archive = make_archive(
+        tmp_path / f"a{suffix}",
+        [
+            ("root/a", b"p/q/../..", "symlink", 0o777),
+            ("root/p", b"", "dir", 0o755),
+            ("root/p/q", b"..", "symlink", 0o777),
+        ],
+    )
+    dest = tmp_path / "dest"
+
+    extract_archive(archive, dest)
+
+    assert (dest / "a").resolve() == dest.resolve()
+
+
+@needs_symlinks
+def test_hard_link_to_dangling_symlink(tmp_path: Path) -> None:
+    """The system tar stores two names of one symlink this way."""
+    archive = make_archive(
+        tmp_path / "a.tar.gz",
+        [
+            ("root/l", b"missing", "symlink", 0o777),
+            ("root/m", b"root/l", "hardlink", 0o777),
+        ],
+    )
+
+    extract_archive(archive, tmp_path / "dest")
+
+    assert (tmp_path / "dest/m").is_symlink()
+
+
+@pytest.mark.parametrize("suffix", [".tar.gz", ".zip"])
+def test_extracting_twice_replaces_read_only_files(tmp_path: Path, suffix: str) -> None:
+    """Read-only files do not block a second extraction."""
+    archive = make_archive(
+        tmp_path / f"a{suffix}",
+        [("root/a", b"1", "file", 0o444), ("root/b", b"2", "file", 0o444)],
+    )
+
+    for _ in range(2):
+        extract_archive(archive, tmp_path / "dest")
+
+    assert (tmp_path / "dest/a").read_bytes() == b"1"
+
+
+def test_impossible_timestamp_raises(tmp_path: Path) -> None:
+    """Out-of-range metadata is an archive error."""
+    path = tmp_path / "a.tar.gz"
+    with tarfile.open(path, "w:gz") as tar:
+        member = tarfile.TarInfo("a")
+        member.pax_headers = {"mtime": "1e30"}
+        tar.addfile(member)
+
+    with pytest.raises(ArchiveError):
+        extract_archive(path, tmp_path / "dest")
+
+
+def test_corrupt_lzma_zip_raises(tmp_path: Path) -> None:
+    """Compressed data errors are archive errors for every method."""
+    path = tmp_path / "a.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_LZMA) as archive:
+        archive.writestr("a", bytes(range(256)) * 50)
+    data = bytearray(path.read_bytes())
+    data[31 + 4 : 31 + 9] = b"\xff" * 5  # LZMA properties, after name and header
+    path.write_bytes(data)
+
+    with pytest.raises(ArchiveError):
+        extract_archive(path, tmp_path / "dest")

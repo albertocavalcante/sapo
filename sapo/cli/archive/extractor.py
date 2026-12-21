@@ -1,5 +1,7 @@
 """Archive extraction that never writes outside the destination."""
 
+import lzma
+import os.path
 import shutil
 import stat
 import tarfile
@@ -21,6 +23,8 @@ _EXTRACTION_ERRORS = (
     tarfile.TarError,
     zipfile.BadZipFile,
     zlib.error,
+    lzma.LZMAError,
+    ArithmeticError,
     EOFError,
     KeyError,
     RuntimeError,
@@ -82,23 +86,17 @@ def _extract_tar(archive_path: Path, extract_to: Path, *, verbose: bool) -> None
         if not members:
             raise ArchiveError("Archive is empty")
         root = _common_root(member.name for member in members)
-
-        def safe_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
-            name = _strip_root(member.name, root)
-            if not name:
-                return None
-            # Hard link targets are relative to the archive root, like names
-            link = (
-                _strip_root(member.linkname, root)
-                if member.islnk()
-                else member.linkname
-            )
+        for member in members:
+            member.name = _strip_root(member.name, root)
+            if member.islnk():
+                # Hard link targets are relative to the archive root, like names
+                member.linkname = _strip_root(member.linkname, root)
             if verbose:
-                console.print(f"Extracting: {escape(name)}")
-            # The standard filter rejects anything that escapes `dest`
-            return tarfile.data_filter(member.replace(name=name, linkname=link), dest)
-
-        tar.extractall(extract_to, members, filter=safe_member)  # noqa: S202 - filtered
+                console.print(f"Extracting: {escape(member.name)}")
+        # The standard filter rejects anything that escapes the destination
+        tar.extractall(
+            extract_to, [member for member in members if member.name], filter="data"
+        )
 
 
 def _extract_zip(archive_path: Path, extract_to: Path, *, verbose: bool) -> None:
@@ -128,15 +126,14 @@ def _extract_zip_member(
         return
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    # Replace links instead of writing through them
-    if target.is_symlink():
-        target.unlink()
+    # Replace links and read-only files instead of writing through them
+    target.unlink(missing_ok=True)
 
     mode = member.external_attr >> 16  # zero when the zip has no Unix attributes
     if stat.S_ISLNK(mode):
-        link = archive.read(member).decode()
+        # Normalize, so that later members cannot change where the link leads
+        link = os.path.normpath(archive.read(member).decode())
         _require_inside(dest, target.parent / link, name)
-        target.unlink(missing_ok=True)
         target.symlink_to(link)
         return
 
