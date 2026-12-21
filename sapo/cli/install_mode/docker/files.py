@@ -1,17 +1,20 @@
 """Generates the files that Docker Compose reads."""
 
+import re
 import secrets
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .config import CONTAINER_PATHS, DockerConfig
+from .config import CONTAINER_PATHS, DockerConfig, read_env
 from .volume import VolumeType
 
 ENV_HEADER = """\
-# Settings and passwords for this Artifactory installation. Keep this file: the
-# database only accepts the password it was created with.
-# `sapo install` keeps the values, except for the version and the port.
+# Settings and passwords of this Artifactory installation. Keep this file: without
+# it, the database cannot be opened. To apply a change, run `sapo install` again.
+"""
+ENV_NOTE = """
+# These belong to the data. Changing them here does not change them there.
 """
 
 _templates = Environment(  # noqa: S701  # nosec B701 - this is YAML, not HTML
@@ -22,28 +25,34 @@ _templates = Environment(  # noqa: S701  # nosec B701 - this is YAML, not HTML
 )
 
 
-def read_env(path: Path) -> dict[str, str]:
-    """Read the settings in a `.env` file, or none if it does not exist."""
-    if not path.exists():
-        return {}
-    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
-    settings = [line.split("=", 1) for line in lines if not line.startswith("#")]
-    return {item[0]: item[1] for item in settings if len(item) > 1}
-
-
-def _env_settings(config: DockerConfig) -> dict[str, str]:
-    """Combine new settings with those of an earlier installation."""
-    return {
+def render_env(config: DockerConfig) -> str:
+    """Render the settings, or update the version and port in existing ones."""
+    if config.env_file.exists():
+        text = config.env_file.read_text(encoding="utf-8")
+        changes = {
+            "ARTIFACTORY_VERSION": config.version,
+            "ARTIFACTORY_PORT": config.port,
+        }
+        for name, value in changes.items():
+            text = re.sub(rf"^{name}=.*$", f"{name}={value}", text, flags=re.MULTILINE)
+        return text
+    settings = {
+        "ARTIFACTORY_VERSION": config.version,
+        "ARTIFACTORY_PORT": config.port,
         "JF_SHARED_EXTRAJAVAOPTS": "-Xms512m -Xmx2g",
+        "POSTGRES_MAX_CONNECTIONS": 300,
+    }
+    identity = {
+        "SAPO_INSTALL_ID": config.install_id,
+        "SAPO_STORAGE": config.storage,
         "JF_SHARED_SECURITY_JOINKEY": secrets.token_hex(16),
         "POSTGRES_USER": "artifactory",
         "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
         "POSTGRES_DB": "artifactory",
-        "POSTGRES_MAX_CONNECTIONS": "300",
-        **read_env(config.env_file),
-        "ARTIFACTORY_VERSION": config.version,
-        "ARTIFACTORY_PORT": str(config.port),
     }
+    lines = [f"{name}={value}\n" for name, value in settings.items()]
+    kept = [f"{name}={value}\n" for name, value in identity.items()]
+    return "".join([ENV_HEADER, *lines, ENV_NOTE, *kept])
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -70,15 +79,15 @@ def render_compose(config: DockerConfig) -> str:
     )
 
 
-def write_files(config: DockerConfig) -> None:
-    """Write the settings and the Compose file.
+def write_files(config: DockerConfig) -> dict[str, str]:
+    """Write the settings and the Compose file, and return the settings.
 
     Raises:
         OSError: If a file cannot be written
     """
     config.compose_dir.mkdir(parents=True, exist_ok=True)
-    settings = "".join(f"{k}={v}\n" for k, v in _env_settings(config).items())
-    _write_private(config.env_file, ENV_HEADER + settings)
+    _write_private(config.env_file, render_env(config))
     (config.compose_dir / "docker-compose.yml").write_text(
         render_compose(config), encoding="utf-8"
     )
+    return read_env(config.env_file)

@@ -1,10 +1,15 @@
-"""Settings for a Docker installation."""
+"""What to install, and how that relates to an earlier installation."""
 
 import hashlib
+from collections.abc import Collection
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+import semver
+from pydantic import BaseModel, Field, ValidationError
 
+from sapo.cli.install_mode import DEFAULT_VERSION
+
+from .client import DockerError
 from .volume import VolumeType
 
 # Where the Artifactory image keeps each kind of data. PostgreSQL has its own image.
@@ -14,15 +19,30 @@ CONTAINER_PATHS = {
     VolumeType.BACKUP: "/var/opt/jfrog/artifactory/backup",
     VolumeType.ETC: "/var/opt/jfrog/artifactory/etc",
 }
+DEFAULT_PORT = 8082
+
+# Settings that belong to the data. Another value would lock Artifactory out.
+KEPT_SETTINGS = (
+    "SAPO_INSTALL_ID",
+    "SAPO_STORAGE",
+    "ARTIFACTORY_VERSION",
+    "ARTIFACTORY_PORT",
+    "JF_SHARED_SECURITY_JOINKEY",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_DB",
+)
 
 
 class DockerConfig(BaseModel):
     """What to install, and where."""
 
-    version: str
-    port: int = Field(default=8082, ge=1, le=65535)
+    version: str = DEFAULT_VERSION
+    port: int = Field(default=DEFAULT_PORT, ge=1, le=65535)
     data_dir: Path = Field(default=Path.home() / ".jfrog" / "artifactory")
+    install_id: str = Field(default="", description="Set by `resolve`")
     use_named_volumes: bool = False
+    has_backup_volume: bool = False
     volume_driver: str | None = None
     volume_sizes: dict[VolumeType, str] = {}
     host_paths: dict[VolumeType, Path] = {}
@@ -38,10 +58,9 @@ class DockerConfig(BaseModel):
         return self.compose_dir / ".env"
 
     @property
-    def install_id(self) -> str:
-        """Identifies the installation in this directory, whatever its version."""
-        path = str(self.data_dir.resolve())
-        return hashlib.sha256(path.encode()).hexdigest()[:8]
+    def image(self) -> str:
+        """Artifactory image to run."""
+        return f"releases-docker.jfrog.io/jfrog/artifactory-oss:{self.version}"
 
     @property
     def project(self) -> str:
@@ -49,13 +68,20 @@ class DockerConfig(BaseModel):
         return f"artifactory-{self.install_id}"
 
     @property
+    def storage(self) -> str:
+        """How the data is stored. This cannot change later."""
+        return "volumes" if self.use_named_volumes else "directories"
+
+    @property
     def volumes(self) -> dict[VolumeType, str]:
         """Docker volumes by type. PostgreSQL always uses one."""
         types = {VolumeType.POSTGRESQL}
         if self.use_named_volumes:
             # The backup volume is optional
+            types = set(VolumeType)
             wanted = {*self.volume_sizes, *self.host_paths}
-            types = set(VolumeType) - ({VolumeType.BACKUP} - wanted)
+            if not self.has_backup_volume and VolumeType.BACKUP not in wanted:
+                types.remove(VolumeType.BACKUP)
         return {t: f"artifactory_{t.value}_{self.install_id}" for t in sorted(types)}
 
     @property
@@ -64,3 +90,77 @@ class DockerConfig(BaseModel):
         if self.use_named_volumes:
             return {}
         return {t: self.data_dir.resolve() / t.value for t in CONTAINER_PATHS}
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Read the `NAME=value` lines of a `.env` file, if it exists."""
+    if not path.exists():
+        return {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    pairs = [line.partition("=") for line in lines]
+    return {name: value for name, sep, value in pairs if sep and name.isidentifier()}
+
+
+def _is_older(version: str, than: str) -> bool:
+    try:
+        return semver.Version.parse(version) < semver.Version.parse(than)
+    except ValueError:  # a tag such as `latest`
+        return False
+
+
+def resolve(config: DockerConfig, volumes: Collection[str]) -> DockerConfig:
+    """Continue the installation in this directory, or start a new one.
+
+    Args:
+        config: The requested installation
+        volumes: Names of the volumes that exist
+
+    Raises:
+        DockerError: If the request does not fit the existing data
+    """
+    path = config.env_file
+    if not path.exists():
+        directory = str(config.data_dir.resolve())
+        install_id = hashlib.sha256(directory.encode()).hexdigest()[:8]
+        config = config.model_copy(update={"install_id": install_id})
+        database = config.volumes[VolumeType.POSTGRESQL]
+        if database in volumes:
+            raise DockerError(
+                f"There is a database for {directory}, but {path}, which holds its "
+                "password, is missing. Restore that file. Or delete the database "
+                f"and start again: docker compose --project-name {config.project} "
+                f"down && docker volume rm {database}"
+            )
+        return config
+
+    env = read_env(path)
+    if missing := [name for name in KEPT_SETTINGS if not env.get(name)]:
+        raise DockerError(
+            f"{path} does not set {', '.join(missing)}. It was changed, or written by "
+            "an older version of sapo, whose installations cannot be updated. Use "
+            f"another --destination, or delete {config.compose_dir} if Artifactory "
+            "never ran from it"
+        )
+    installed = {
+        "install_id": env["SAPO_INSTALL_ID"],
+        "version": env["ARTIFACTORY_VERSION"],
+        "port": env["ARTIFACTORY_PORT"],
+    }
+    asked = config.model_dump(include=config.model_fields_set & {"version", "port"})
+    try:
+        config = DockerConfig.model_validate(config.model_dump() | installed | asked)
+    except ValidationError as e:
+        raise DockerError(f"{path} has a value that cannot be used: {e}") from e
+    if env["SAPO_STORAGE"] != config.storage:
+        change = "without" if config.use_named_volumes else "with"
+        raise DockerError(
+            f"The installation in {config.data_dir} keeps its data in "
+            f"{env['SAPO_STORAGE']}. Run this command {change} --use-volumes"
+        )
+    if _is_older(config.version, env["ARTIFACTORY_VERSION"]):
+        raise DockerError(
+            f"Artifactory {env['ARTIFACTORY_VERSION']} is installed, and its database "
+            f"does not work with the older version {config.version}"
+        )
+    backup = f"artifactory_{VolumeType.BACKUP}_{config.install_id}"
+    return config.model_copy(update={"has_backup_volume": backup in volumes})

@@ -1,14 +1,15 @@
 """Tests for the Docker installation, from the command line to Docker."""
 
-import os
+import shutil
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from sapo.cli.cli import app
-from sapo.cli.install_mode.docker import DockerConfig, install_docker
-from sapo.cli.install_mode.docker.files import read_env
+from sapo.cli.install_mode.docker import DockerClient, DockerConfig
+from sapo.cli.install_mode.docker.config import read_env, resolve
 from sapo.cli.install_mode.docker.volume import VolumeType
 from tests.fake_docker import FakeDocker
 
@@ -28,8 +29,14 @@ def install(path: Path, *args: str, answers: str | None = None) -> tuple[int, st
 
 
 def config_for(path: Path) -> DockerConfig:
-    """Return the settings that identify an installation."""
-    return DockerConfig(version="7.1.2", data_dir=path, use_named_volumes=True)
+    """Return the configuration of an installation with named volumes."""
+    return resolve(DockerConfig(data_dir=path, use_named_volumes=True), [])
+
+
+def database(path: Path) -> str:
+    """Return the volume with the database of an installation."""
+    env = read_env(path / "docker" / ".env")
+    return f"artifactory_postgresql_{env['SAPO_INSTALL_ID']}"
 
 
 def test_success(docker: FakeDocker, tmp_path: Path) -> None:
@@ -38,7 +45,7 @@ def test_success(docker: FakeDocker, tmp_path: Path) -> None:
 
     assert code == 0
     assert docker.calls[-1] == COMPOSE_UP
-    assert [*docker.labels] == [config_for(tmp_path).volumes[VolumeType.POSTGRESQL]]
+    assert [*docker.labels] == [database(tmp_path)]
     assert {p.name for p in tmp_path.iterdir()} >= {
         *("data", "logs", "backup", "etc", "docker")
     }
@@ -49,7 +56,7 @@ def test_passwords_are_not_printed(docker: FakeDocker, tmp_path: Path) -> None:
     """Terminal output ends up in logs."""
     _, output = install(tmp_path)
 
-    settings = read_env(config_for(tmp_path).env_file)
+    settings = read_env(tmp_path / "docker" / ".env")
     assert settings["POSTGRES_PASSWORD"] not in output
     assert settings["JF_SHARED_SECURITY_JOINKEY"] not in output
     assert docker.labels
@@ -63,7 +70,7 @@ def test_nothing_else_is_removed(docker: FakeDocker, tmp_path: Path) -> None:
 
     assert len(docker.labels) == 2
     words = {word for call in docker.calls for word in call[:2]}
-    assert not words & {"rm", "down", "stop", "network"}
+    assert not words & {"rm", "down", "stop", "network", "kill"}
 
 
 def test_start_failure(docker: FakeDocker, tmp_path: Path) -> None:
@@ -128,7 +135,7 @@ def test_host_path_cannot_change(docker: FakeDocker, tmp_path: Path) -> None:
     code, output = install(tmp_path, "--use-volumes", new)
 
     assert code == 1
-    assert "already exists and does not use" in output
+    assert "already exists with directory" in output
     assert COMPOSE_UP not in docker.calls
 
 
@@ -172,19 +179,35 @@ def test_volume_failure(docker: FakeDocker, tmp_path: Path) -> None:
 
 
 def test_without_starting(docker: FakeDocker, tmp_path: Path) -> None:
-    """Files can be written for review without running Docker."""
-    docker.failures[""] = "Docker is not installed"
-
+    """The files can be read before Artifactory runs, and are then used."""
     code, output = install(tmp_path, "--no-start")
 
     assert code == 0
     assert "without --no-start" in output
-    assert (tmp_path / "docker" / "docker-compose.yml").exists()
-    settings = read_env(config_for(tmp_path).env_file)
+    assert docker.labels == {}
+    assert COMPOSE_UP not in docker.calls
+    settings = read_env(tmp_path / "docker" / ".env")
 
-    docker.failures.clear()
     assert install(tmp_path)[0] == 0
-    assert read_env(config_for(tmp_path).env_file) == settings
+    assert read_env(tmp_path / "docker" / ".env") == settings
+
+
+@pytest.mark.parametrize("command", ["compose version", "volume ls", "ps", "pull"])
+@pytest.mark.parametrize("options", [[], ["--no-start"]])
+def test_docker_problems_change_nothing(
+    docker: FakeDocker, tmp_path: Path, command: str, options: list[str]
+) -> None:
+    """A new password must not be written while the database is unknown."""
+    if command == "pull" and options:
+        pytest.skip("Nothing is downloaded")
+    docker.failures[command] = "Cannot connect to the Docker daemon"
+
+    code, output = install(tmp_path / "x", *options)
+
+    assert code == 1
+    assert "Cannot connect" in output
+    assert not (tmp_path / "x").exists()
+    assert docker.labels == {}
 
 
 @pytest.mark.parametrize("options", [[], ["--use-volumes"], ["--no-start"]])
@@ -193,51 +216,117 @@ def test_database_without_its_password(
 ) -> None:
     """A new password would not open the old database."""
     install(tmp_path)
-    config = config_for(tmp_path)
-    config.env_file.unlink()
+    volume, env_file = database(tmp_path), tmp_path / "docker" / ".env"
+    env_file.unlink()
 
     code, output = install(tmp_path, *options)
 
     assert code == 1
-    assert f"docker volume rm {config.volumes[VolumeType.POSTGRESQL]}" in output
-    assert not config.env_file.exists()
-    assert docker.labels
+    assert f"down && docker volume rm {volume}" in output
+    assert not env_file.exists()
+    assert volume in docker.labels
 
 
-@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="Needs modes")
-def test_storage_must_be_writable(docker: FakeDocker, tmp_path: Path) -> None:
-    """Ownership is corrected, and nothing starts when that does not help."""
-    (tmp_path / "data").mkdir(mode=0o500)
-    docker.failures["chown"] = "chown failed"
+def test_copied_directory(docker: FakeDocker, tmp_path: Path) -> None:
+    """A copy must not take over the database, but a moved directory may."""
+    install(tmp_path / "a")
+    shutil.copytree(tmp_path / "a", tmp_path / "b")
+    docker.calls.clear()
 
-    code, output = install(tmp_path)
+    code, output = install(tmp_path / "b")
 
     assert code == 1
-    assert "chown failed" in output
+    assert "is a copy of" in output
     assert COMPOSE_UP not in docker.calls
+    shutil.rmtree(tmp_path / "a")
+    assert install(tmp_path / "b")[0] == 0
 
 
-def test_ownership_is_corrected(docker: FakeDocker, tmp_path: Path) -> None:
+def test_shell_cannot_override_the_settings(
+    docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compose prefers the user's environment, which would change the password."""
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "mine")
+
+    install(tmp_path)
+
+    settings = read_env(tmp_path / "docker" / ".env")
+    assert docker.hidden >= {"COMPOSE_PROJECT_NAME", *settings}
+    assert "PATH" not in docker.hidden
+
+
+@pytest.mark.usefixtures("docker")
+def test_sign_in_hint_is_for_new_installations(tmp_path: Path) -> None:
+    """Later, the password is hopefully another one."""
+    assert "Change that password" in install(tmp_path)[1]
+    assert "Change that password" not in install(tmp_path)[1]
+
+
+@pytest.mark.parametrize(
+    "option", ["--dest={}/a:b", "--use-volumes --data-path={}/a:b"]
+)
+def test_colon_in_a_path(docker: FakeDocker, tmp_path: Path, option: str) -> None:
+    """Docker would read the part after the colon as something else."""
+    code, output = install(tmp_path / "x", *option.format(tmp_path).split())
+
+    assert code == 1
+    assert "colon" in output
+    assert not (tmp_path / "x").exists()
+    assert docker.labels == {}
+
+
+@pytest.fixture
+def owned_by_someone_else(docker: FakeDocker) -> Iterator[list[str]]:
+    """Make storage read-only for the container until `chown` runs."""
+    scripts: list[str] = []
+    run = docker.run_script
+
+    def run_script(
+        script: str, *args: str, mounts: Mapping[str, str], user: str = "0"
+    ) -> str:
+        scripts.append(f"{user} {script}")
+        if any("chown" in s for s in scripts):
+            return "" if "chown" in script else run(script, *args, mounts=mounts)
+        return f"{args[0]}\n"
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(DockerClient, "run_script", staticmethod(run_script))
+        yield scripts
+
+
+@pytest.mark.parametrize("options", [[], ["--use-volumes"]])
+def test_ownership_is_corrected(
+    docker: FakeDocker,
+    owned_by_someone_else: list[str],
+    tmp_path: Path,
+    options: list[str],
+) -> None:
     """Docker creates volumes for root, who is not the user in the container."""
-    checks: list[str] = []
-    run = docker.run
+    assert install(tmp_path, *options)[0] == 0
 
-    def run_as(*args: str, cwd: Path | None = None) -> str:
-        if args[0] != "run":
-            return run(*args, cwd=cwd)
-        user, script = args[args.index("--user") + 1], args[args.index("-c") + 1]
-        checks.append(f"{user} {script.split()[0]}")
-        if len(checks) == 1:
-            docker.failures["for dir"] = "cannot write"
-        else:
-            docker.failures.clear()
-        return "" if "chown" in script else run(*args, cwd=cwd)
-
-    docker.run = run_as
-    install_docker(config_for(tmp_path), non_interactive=True, docker=docker)
-
-    assert checks == ["1030:1030 for", "0 chown", "1030:1030 for"]
+    assert [script[:12] for script in owned_by_someone_else] == [
+        "1030:1030 fo",
+        "0 chown 1030",
+        "1030:1030 fo",
+    ]
+    assert "-R" not in owned_by_someone_else[1]
     assert docker.calls[-1] == COMPOSE_UP
+
+
+@pytest.mark.parametrize("option", ["--dest={}", "--use-volumes --data-path={}/data"])
+def test_files_of_the_user_are_not_given_away(
+    docker: FakeDocker, owned_by_someone_else: list[str], tmp_path: Path, option: str
+) -> None:
+    """The directory may be the home directory, with a `data` directory in it."""
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "thesis").touch()
+
+    code, output = install(tmp_path / "x", *option.format(tmp_path).split())
+
+    assert code == 1
+    assert not [script for script in owned_by_someone_else if "chown" in script]
+    assert f"sudo chown -R 1030:1030 {(tmp_path / 'data').resolve()}" in output
+    assert COMPOSE_UP not in docker.calls
 
 
 def test_unwritable_file_fails(docker: FakeDocker, tmp_path: Path) -> None:
@@ -255,7 +344,8 @@ def test_cancelling_is_clean(docker: FakeDocker, tmp_path: Path) -> None:
     assert code == 0
     assert "cancelled" in output
     assert "rror" not in output
-    assert docker.calls == []
+    assert docker.labels == {}
+    assert COMPOSE_UP not in docker.calls
     assert not (tmp_path / "new").exists()
 
 

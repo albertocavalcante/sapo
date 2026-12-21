@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from collections.abc import Collection
 from itertools import pairwise
 from pathlib import Path
 from typing import override
@@ -19,6 +20,11 @@ class FakeDocker(DockerClient):
         self.options: dict[str, dict[str, str]] = {}
         self.calls: list[tuple[str, ...]] = []
         self.skip_scripts = False
+        self.hidden: set[str] = set()
+        """Environment variables withheld from the last command."""
+        self.project_dirs: dict[str, Path] = {}
+        """Directory that each Compose project was started from."""
+        self.images: set[str] = set()
         self.failures: dict[str, str] = {}
         """Error message by a string that the failing command contains."""
 
@@ -36,9 +42,12 @@ class FakeDocker(DockerClient):
         return {p.name: p.read_text() for p in (self.root / name).iterdir()}
 
     @override
-    def run(self, *args: str, cwd: Path | None = None) -> str:
+    def run(
+        self, *args: str, cwd: Path | None = None, hide_env: Collection[str] = ()
+    ) -> str:
         """Run a Docker command against the directories."""
         self.calls.append(args)
+        self.hidden = {*hide_env}
         for text, message in self.failures.items():
             if text in " ".join(args):
                 raise DockerError(message)
@@ -47,14 +56,34 @@ class FakeDocker(DockerClient):
                 return self._run_volume(action, rest)
             case ["run", "--rm", *rest]:
                 return self._run_container(rest)
-            case ["compose", *_]:
-                assert cwd is not None
-                assert (cwd / "docker-compose.yml").exists()
-                return ""
-            case ["rm" | "network", *_]:
-                raise DockerError("no such object")
+            case ["compose" | "ps", *rest]:
+                return self._run_compose(args[0], rest, cwd)
+            case ["image" | "pull", *rest]:
+                return self._run_image(args[0], rest[-1])
             case _:
                 raise AssertionError(f"Unexpected docker command: {args}")
+
+    def _run_compose(self, command: str, args: list[str], cwd: Path | None) -> str:
+        match command, args:
+            case "compose", ["version"]:
+                return "Docker Compose version v5"
+            case "compose", _:
+                assert cwd is not None
+                compose = (cwd / "docker-compose.yml").read_text()
+                [project] = re.findall(r"^name: (.+)$", compose, re.MULTILINE)
+                self.project_dirs[project] = cwd
+                return ""
+            case _:
+                project = args[args.index("--filter") + 1].rpartition("=")[2]
+                directory = self.project_dirs.get(project)
+                return f"{directory}\n{directory}\n" if directory else ""
+
+    def _run_image(self, command: str, image: str) -> str:
+        if command == "pull":
+            self.images.add(image)
+        elif image not in self.images:
+            raise DockerError(f"no such image: {image}")
+        return image
 
     def _run_volume(self, action: str, args: list[str]) -> str:
         match action, args:

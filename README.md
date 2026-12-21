@@ -70,9 +70,11 @@ sapo install --mode docker --no-start
 | Backups | `backup` in the destination | a volume, only with `--backup-path` or `--backup-size` |
 | PostgreSQL database | a named volume | a named volume |
 
-**Settings and passwords** are in `docker/.env` in the destination, which only you can read. To change the Java memory (2 GB by default) or another setting, edit that file and run the same `sapo install` command again. Put other Compose changes in `docker/docker-compose.override.yml`.
+**Settings and passwords** are in `docker/.env` in the destination, which only you can read. To change the Java memory (2 GB by default), edit that file and run `sapo install` again with the same `--destination` and `--use-volumes`. Put other Compose changes in `docker/docker-compose.override.yml`.
 
-**Upgrading**: run the same command with a newer `--version`. Data, settings and passwords are kept. Keep `docker/.env`: the database only accepts the password it was created with.
+**Upgrading**: run the same command with a newer `--version`. Without `--version` and `--port`, an existing installation keeps the ones it has. sapo refuses an older version, and a change between directories and volumes, because the data would not match.
+
+**Backups** need `docker/.env` and the `etc` directory or volume as well as the data: without them, the database cannot be opened. Stop Artifactory first with `docker compose stop`.
 
 **Several installations** can run side by side with a different `--destination` and `--port`.
 

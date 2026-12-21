@@ -25,14 +25,11 @@ from .artifactory import (
     validate_version,
 )
 from .console import SapoConsole
-from .install_mode import InstallMode
+from .install_mode import DEFAULT_VERSION, InstallMode
 from .install_mode.docker import DockerConfig, DockerError, install_docker
+from .install_mode.docker.config import DEFAULT_PORT
 from .install_mode.docker.volume import VolumeManager, VolumeType
 from .release_notes import release_notes_help
-
-# The newest patch of its branch. Keep it free of known critical vulnerabilities:
-# https://docs.jfrog.com/release-info/docs/jfrog-security-advisories
-DEFAULT_VERSION = "7.111.22"
 
 console = Console()
 sapo_console = SapoConsole()
@@ -56,7 +53,8 @@ def _exit_on_error(message: str, debug: bool = False) -> Generator[None]:
     except (DockerError, OSError) as e:
         if debug:
             console.print_exception()
-        console.print(f"[bold red]{message}:[/] {escape(str(e))}")
+        # Do not wrap lines: the message may contain a command to copy
+        console.print(f"[bold red]{message}:[/] {escape(str(e))}", soft_wrap=True)
         raise typer.Exit(1) from e
 
 
@@ -83,8 +81,12 @@ def _check_sizes(sizes: dict[VolumeType, str], driver: str | None) -> None:
 
 @app.command()
 def install(
-    version: str = typer.Option(
-        DEFAULT_VERSION, "--version", "-v", help="Artifactory version to install"
+    version: str | None = typer.Option(
+        None,
+        "--version",
+        "-v",
+        help="Artifactory version to install. An existing Docker installation keeps its version",
+        show_default=DEFAULT_VERSION,
     ),
     mode: InstallMode = typer.Option(
         InstallMode.LOCAL, "--mode", "-m", help="Installation mode"
@@ -102,12 +104,13 @@ def install(
         "-d",
         help="Destination directory (defaults to $HOME/dev/tools for local, $HOME/.jfrog/artifactory for docker)",
     ),
-    port: int = typer.Option(
-        8082,
+    port: int | None = typer.Option(
+        None,
         "--port",
         min=1,
         max=65535,
-        help="External port (Docker mode only)",
+        help="External port (Docker mode only). An existing installation keeps its port",
+        show_default=str(DEFAULT_PORT),
     ),
     keep_archive: bool = typer.Option(
         False,
@@ -196,11 +199,12 @@ def install(
     and extracts it to the destination directory.
     For Docker installation, it generates docker-compose files and configuration.
     """
-    _check_version(version)
+    if version is not None:
+        _check_version(version)
     if mode == InstallMode.LOCAL:
         with _exit_on_error("Installation failed", debug=debug):
             install_artifactory(
-                version=version,
+                version=version or DEFAULT_VERSION,
                 platform=platform,
                 destination=destination,
                 keep_archive=keep_archive,
@@ -231,15 +235,14 @@ def install(
         raise typer.BadParameter("Volume options require --use-volumes")
     _check_sizes(volume_sizes, volume_driver)
 
+    # An earlier installation provides what is not given
+    given = {"version": version, "port": port, "data_dir": destination}
     config = DockerConfig(
-        version=version,
-        port=port,
         use_named_volumes=use_named_volumes,
         volume_driver=volume_driver,
         volume_sizes=volume_sizes,
         host_paths=host_paths,
-        **({"data_dir": destination} if destination else {}),
-    )
+    ).model_copy(update={k: v for k, v in given.items() if v is not None})
     with _exit_on_error("Installation failed", debug=debug):
         install_docker(
             config,

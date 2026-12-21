@@ -161,7 +161,8 @@ class VolumeManager:
     def _volume_name(self, volume_type: VolumeType, suffix: str) -> str:
         return f"{self.volume_prefix}_{volume_type.value}_{suffix}"
 
-    def _names(self) -> list[str]:
+    def names(self) -> list[str]:
+        """List the names of all Artifactory volumes."""
         return self.docker.run(
             "volume", "ls", "--quiet", "--filter", f"name={self.volume_prefix}"
         ).split()
@@ -177,7 +178,7 @@ class VolumeManager:
 
     def list_volumes(self) -> list[Volume]:
         """List all Artifactory volumes."""
-        names = self._names()
+        names = self.names()
         return self._inspect(*names) if names else []
 
     def create_volume(
@@ -409,6 +410,25 @@ class VolumeManager:
             )
         self.console.print(table)
 
+    def _check_unchanged(
+        self, volume: Volume, driver: str | None, size: str | None, path: Path | None
+    ) -> None:
+        """Refuse options that an existing volume would silently ignore."""
+        requested = {
+            "driver": (driver, volume.driver),
+            "size": (size, volume.options.get("size")),
+            "directory": (
+                path and str(path.absolute()),
+                volume.options.get("device"),
+            ),
+        }
+        for name, (new, old) in requested.items():
+            if new and new != old:
+                raise DockerError(
+                    f"Volume {volume.name} already exists with {name} {old or 'unset'}, "
+                    f"so it cannot get {new}"
+                )
+
     def create_volume_set(
         self,
         name_suffix: str | None = None,
@@ -434,29 +454,29 @@ class VolumeManager:
         """
         name_suffix = name_suffix or _timestamp()
         host_paths = host_paths or {}
-        sizes = {**DEFAULT_SIZES, **(sizes or {})}
-        # The local driver does not support sizes
-        sized = driver not in {None, "local"}
+        sizes = sizes or {}
         volumes = {t: self._volume_name(t, name_suffix) for t in volume_types}
         existing = {v.name: v for v in self.list_volumes()}
-        for volume_type, path in host_paths.items():
-            volume = existing.get(volumes[volume_type])
-            if volume and volume.options.get("device") != str(path.absolute()):
-                raise DockerError(
-                    f"Volume {volume.name} already exists and does not use {path}"
+        for volume_type, name in volumes.items():
+            if volume := existing.get(name):
+                self._check_unchanged(
+                    volume, driver, sizes.get(volume_type), host_paths.get(volume_type)
                 )
 
+        # The local driver does not support sizes
+        all_sizes = {} if driver in {None, "local"} else {**DEFAULT_SIZES, **sizes}
         created: list[str] = []
         try:
             for volume_type, name in volumes.items():
                 if name in existing:
                     self.console.print(f"Using existing volume: {name}")
                     continue
+                size = all_sizes.get(volume_type)
                 self.create_volume(
                     volume_type,
                     name_suffix,
                     driver=driver,
-                    driver_opts={"size": sizes[volume_type]} if sized else None,
+                    driver_opts={"size": size} if size else None,
                     host_path=host_paths.get(volume_type),
                     display_name=f"Artifactory {volume_type.value}",
                 )
@@ -521,7 +541,7 @@ class VolumeManager:
         """
         source_path = source_path.absolute()
         name_suffix = name_suffix or f"imported_{_timestamp()}"
-        if self._volume_name(volume_type, name_suffix) in self._names():
+        if self._volume_name(volume_type, name_suffix) in self.names():
             raise DockerError(f"A {volume_type} volume named {name_suffix} exists")
         name = self.create_volume(
             volume_type,

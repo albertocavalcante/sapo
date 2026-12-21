@@ -41,6 +41,8 @@ jobs:
       OPTIONS: ${{ matrix.options }}
       # The password of every new installation
       ADMIN: admin:password
+      OLDER_VERSION: 7.111.21
+      NEWER_VERSION: 7.111.22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +60,8 @@ jobs:
       - name: Install Artifactory
         run: |
           # shellcheck disable=SC2086 # OPTIONS holds separate words
-          sapo install --mode docker --yes --dest "$DESTINATION" $OPTIONS
+          sapo install --mode docker --yes --dest "$DESTINATION" \
+            --version "$OLDER_VERSION" $OPTIONS
 
       - name: Store an artifact
         run: |
@@ -66,24 +69,41 @@ jobs:
             --upload-file README.md \
             http://localhost:8082/artifactory/example-repo-local/README.md
 
+      - name: Change a setting and upgrade
+        run: |
+          sed --in-place 's/-Xmx2g/-Xmx3g/' "$DESTINATION/docker/.env"
+          # A password in the shell must not replace the one in the file
+          # shellcheck disable=SC2086 # OPTIONS holds separate words
+          POSTGRES_PASSWORD=wrong sapo install --mode docker --yes --dest "$DESTINATION" \
+            --version "$NEWER_VERSION" --port 8090 $OPTIONS
+
       - name: Check that the settings are used
         run: |
+          curl --fail-with-body --silent --show-error --user "$ADMIN" \
+            http://localhost:8090/artifactory/api/system/version | grep "$NEWER_VERSION"
           cd "$DESTINATION/docker"
           stat --format '%a %n' .env | grep '^600 '
           docker compose exec -T postgres \
             psql --username artifactory --tuples-only --command 'show max_connections' | grep 300
           docker compose exec -T artifactory sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null || true' \
-            | tr '\0' '\n' | grep --line-regexp -e '-Xmx2g'
-
-      - name: Install again on another port
-        run: |
-          # shellcheck disable=SC2086 # OPTIONS holds separate words
-          sapo install --mode docker --yes --dest "$DESTINATION" --port 8090 $OPTIONS
+            | tr '\0' '\n' | grep --line-regexp -e '-Xmx3g'
 
       - name: Check that the artifact survived
         run: |
           curl --fail-with-body --silent --show-error --user "$ADMIN" \
             http://localhost:8090/artifactory/example-repo-local/README.md | cmp - README.md
+
+      - name: Check that an update cannot lose the data
+        run: |
+          other=--use-volumes
+          if [ -n "$OPTIONS" ]; then other=; fi
+          for wrong in "$other" "--version $OLDER_VERSION $OPTIONS"; do
+            # shellcheck disable=SC2086 # wrong holds separate words
+            if sapo install --mode docker --yes --dest "$DESTINATION" $wrong; then
+              echo "This must be refused: $wrong"
+              exit 1
+            fi
+          done
 
       - name: Show the logs
         if: failure()
