@@ -68,7 +68,8 @@ sapo releases --limit 10
 ```
 
 ### `sapo release-notes`
-Show release notes for a given version.
+Show where to read the release notes for a version. JFrog requires a login to read
+them, so sapo prints links instead, and exits with 1.
 
 ```bash
 sapo release-notes --version 7.111.9
