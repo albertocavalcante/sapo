@@ -1,260 +1,149 @@
-"""Archive extraction utilities."""
+"""Archive extraction that never writes outside the destination."""
 
-import os
+import lzma
+import os.path
 import shutil
 import stat
 import tarfile
 import zipfile
-from pathlib import Path
+import zlib
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
 
-def _validate_tar_member(member: tarfile.TarInfo) -> tuple[bool, str | None]:
-    """Validate a tar archive member for security."""
-    if member.name.startswith("..") or member.name.startswith("/"):
-        return False, "Invalid archive member path detected"
-    if member.isdev():
-        return False, "Archive contains device files which are not allowed"
-    # Allow all files including symlinks
-    return True, None
+# What tarfile and zipfile raise for unsafe, corrupt, encrypted or unsupported
+# archives, besides plain I/O errors
+_EXTRACTION_ERRORS = (
+    OSError,
+    tarfile.TarError,
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    ArithmeticError,
+    EOFError,
+    KeyError,
+    RuntimeError,
+    ValueError,
+)
 
 
-def _normalize_member_name(name: str) -> str:
-    """Normalize member name to prevent path traversal."""
-    return os.path.basename(name) if os.path.isabs(name) else name
-
-
-def _check_existing_files(directory: Path) -> tuple[bool, str | None]:
-    """Check if directory contains existing files."""
-    # We're removing this check because it's preventing extraction
-    # when the directory already exists with some files in it
-    if not directory.exists():
-        return True, None
-
-    # We'll just return success even if there are files
-    return True, None
-
-
-def _extract_tar_member(
-    tar: tarfile.TarFile,
-    member: tarfile.TarInfo,
-    target_path: Path,
-    verbose: bool = False,
-) -> tuple[bool, str | None]:
-    """Extract a single tar archive member."""
-    try:
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-
-        if verbose:
-            console.print(f"Extracting: {member.name}")
-
-        if member.issym() or member.islnk():
-            # Handle symlinks by creating them
-            if member.issym():
-                if verbose:
-                    console.print(
-                        f"Creating symlink: {member.name} -> {member.linkname}"
-                    )
-                # Get the target of the symlink
-                linkname = member.linkname
-                # Create the symlink
-                if os.path.exists(target_path):
-                    os.unlink(target_path)
-                os.symlink(linkname, target_path)
-            elif member.islnk():
-                if verbose:
-                    console.print(
-                        f"Creating hard link: {member.name} -> {member.linkname}"
-                    )
-                # Get the source path
-                source_path = os.path.join(
-                    os.path.dirname(target_path), member.linkname
-                )
-                if os.path.exists(target_path):
-                    os.unlink(target_path)
-                try:
-                    # Try to create a hard link
-                    os.link(source_path, target_path)
-                except (OSError, PermissionError):
-                    # Fall back to copying if hard link fails
-                    if os.path.exists(source_path):
-                        shutil.copy2(source_path, target_path)
-                    else:
-                        # If source doesn't exist, create an empty file
-                        with open(target_path, "wb"):
-                            pass
-            return True, None
-        if member.isfile():
-            source_file = tar.extractfile(member)
-            if source_file is not None:
-                with source_file as source, open(target_path, "wb") as target:
-                    shutil.copyfileobj(source, target)
-            # Set the file permissions
-            os.chmod(target_path, member.mode)
-        elif member.isdir():
-            target_path.mkdir(parents=True, exist_ok=True)
-            # Set the directory permissions
-            os.chmod(target_path, member.mode)
-        return True, None
-    except (OSError, PermissionError) as e:
-        return False, f"Error extracting {member.name}: {e!s}"
-
-
-def _extract_tar_archive(
-    archive_path: Path, extract_to: Path, verbose: bool = False
-) -> tuple[bool, str | None]:
-    """Extract a tar.gz archive."""
-    try:
-        with tarfile.open(archive_path, "r:gz") as tar:
-            # Get all members and find the common prefix
-            members = tar.getmembers()
-            if not members:
-                return False, "Archive is empty"
-
-            # Find the common prefix (top-level directory) if it exists
-            common_prefix = None
-            first_member_prefix = members[0].name.split("/")[0]
-            # Check if all members share this prefix
-            if all(
-                member.name == first_member_prefix
-                or member.name.startswith(first_member_prefix + "/")
-                for member in members
-            ):
-                common_prefix = first_member_prefix
-                # If all files are under this prefix, extract directly to target directory
-                for member in members:
-                    # Skip the root directory itself
-                    if member.name == common_prefix:
-                        continue
-                    # Remove the common prefix from the member name
-                    member.name = (
-                        member.name[len(common_prefix) + 1 :]
-                        if member.name.startswith(common_prefix + "/")
-                        else member.name
-                    )
-
-            # Validate all members first
-            for member in members:
-                is_valid, error = _validate_tar_member(member)
-                if not is_valid:
-                    return False, error
-                member.name = _normalize_member_name(member.name)
-
-            # Extract members after validation
-            for member in members:
-                target_path = extract_to / member.name
-                success, error = _extract_tar_member(tar, member, target_path, verbose)
-                if not success:
-                    return False, error
-            return True, None
-    except Exception as e:
-        return False, str(e)
-
-
-def _extract_zip_archive(
-    archive_path: Path, extract_to: Path, verbose: bool = False
-) -> tuple[bool, str | None]:
-    """Extract a zip archive."""
-    try:
-        with zipfile.ZipFile(archive_path, "r") as zip_ref:
-            # First process and check for potential security issues
-            for member in zip_ref.namelist():
-                # Skip directory entries
-                if member.endswith("/"):
-                    continue
-
-                # Check for path traversal attempts
-                if member.startswith(("..", "/")) or ".." in member:
-                    console.print(
-                        f"[yellow]Skipping potentially unsafe path: {member}[/yellow]"
-                    )
-                    continue
-
-                if verbose:
-                    console.print(f"Extracting: {member}")
-
-                # Get file info
-                info = zip_ref.getinfo(member)
-                target_path = extract_to / member
-
-                # Check if it's a symlink (external_attr has the Unix file type)
-                is_symlink = (info.external_attr >> 16) & stat.S_IFLNK == stat.S_IFLNK
-
-                if is_symlink:
-                    # Extract the symlink
-                    if verbose:
-                        console.print(f"Extracting symlink: {member}")
-
-                    target_path.parent.mkdir(parents=True, exist_ok=True)
-
-                    # Read symlink target from the file content
-                    link_target = zip_ref.read(member).decode("utf-8")
-
-                    if os.path.exists(target_path):
-                        os.unlink(target_path)
-
-                    os.symlink(link_target, target_path)
-                else:
-                    # Extract normal file
-                    target_path.parent.mkdir(parents=True, exist_ok=True)
-                    try:
-                        with (
-                            zip_ref.open(member) as source,
-                            open(target_path, "wb") as target,
-                        ):
-                            shutil.copyfileobj(source, target)
-
-                        # Set appropriate permissions
-                        if info.external_attr > 0:
-                            os.chmod(target_path, (info.external_attr >> 16) & 0o777)
-                    except (OSError, PermissionError) as e:
-                        return False, f"Error extracting {member}: {e!s}"
-
-            return True, None
-    except (OSError, PermissionError) as e:
-        return False, f"Error extracting archive: {e!s}"
+class ArchiveError(Exception):
+    """An archive could not be extracted."""
 
 
 def extract_archive(
-    archive_path: Path, extract_to: Path, verbose: bool = False
-) -> tuple[bool, str | None]:
-    """
-    Extract an archive file to the specified directory.
-    Supports tar.gz and zip formats.
+    archive_path: Path, extract_to: Path, *, verbose: bool = False
+) -> None:
+    """Extract a tar.gz or zip archive, dropping its top-level directory.
 
     Args:
         archive_path: Path to the archive file
         extract_to: Directory to extract to
-        verbose: Whether to print detailed extraction information
+        verbose: Whether to print each member
 
-    Returns:
-        tuple[bool, str | None]: A tuple containing:
-            - bool: True if extraction was successful, False otherwise
-            - str | None: Error message if extraction failed, or None if successful
+    Raises:
+        ArchiveError: If the archive is unreadable, unsafe or unsupported
     """
+    if archive_path.name.endswith((".tar.gz", ".tgz")):
+        extract = _extract_tar
+    elif archive_path.suffix == ".zip":
+        extract = _extract_zip
+    else:
+        raise ArchiveError(f"Unsupported archive format: {archive_path.suffix}")
+
     try:
-        # Create extract directory
-        try:
-            extract_to.mkdir(parents=True, exist_ok=True)
-        except (OSError, PermissionError) as e:
-            return False, f"Error creating directory: {e!s}"
+        extract_to.mkdir(parents=True, exist_ok=True)
+        extract(archive_path, extract_to, verbose=verbose)
+    except _EXTRACTION_ERRORS as e:
+        raise ArchiveError(str(e)) from e
 
-        # Check for existing files
-        success, error = _check_existing_files(extract_to)
-        if not success:
-            return False, error
 
-        # Extract based on file type
-        if archive_path.name.endswith((".tar.gz", ".tgz")):
-            return _extract_tar_archive(archive_path, extract_to, verbose)
-        if archive_path.suffix == ".zip":
-            return _extract_zip_archive(archive_path, extract_to, verbose)
-        return False, f"Unsupported archive format: {archive_path.suffix}"
+def _common_root(names: Iterable[str]) -> str | None:
+    """Return the directory that contains every member, if there is one."""
+    paths = [PurePosixPath(name) for name in names]
+    roots = {path.parts[0] for path in paths if path.parts}
+    if len(roots) == 1 and any(len(path.parts) > 1 for path in paths):
+        return roots.pop()
+    return None
 
-    except (OSError, PermissionError) as e:
-        return False, f"Error accessing archive: {e!s}"
-    except (tarfile.TarError, zipfile.BadZipFile) as e:
-        return False, f"Error reading archive: {e!s}"
+
+def _strip_root(name: str, root: str | None) -> str:
+    """Remove the common root from a member name; the root itself becomes ''."""
+    path = PurePosixPath(name)
+    if root is None or path.parts[:1] != (root,):
+        return name
+    return "/".join(path.parts[1:])
+
+
+def _extract_tar(archive_path: Path, extract_to: Path, *, verbose: bool) -> None:
+    with tarfile.open(archive_path, "r:gz") as tar:
+        members = tar.getmembers()
+        if not members:
+            raise ArchiveError("Archive is empty")
+        root = _common_root(member.name for member in members)
+        for member in members:
+            member.name = _strip_root(member.name, root)
+            if member.islnk():
+                # Hard link targets are relative to the archive root, like names
+                member.linkname = _strip_root(member.linkname, root)
+            if verbose:
+                console.print(f"Extracting: {escape(member.name)}")
+        # The standard filter rejects anything that escapes the destination
+        tar.extractall(
+            extract_to, [member for member in members if member.name], filter="data"
+        )
+
+
+def _extract_zip(archive_path: Path, extract_to: Path, *, verbose: bool) -> None:
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        root = _common_root(member.filename for member in members)
+        for member in members:
+            name = _strip_root(member.filename, root)
+            if not name:
+                continue
+            if verbose:
+                console.print(f"Extracting: {escape(name)}")
+            _extract_zip_member(archive, member, extract_to, name)
+
+
+def _extract_zip_member(
+    archive: zipfile.ZipFile, member: zipfile.ZipInfo, dest: Path, name: str
+) -> None:
+    windows = PureWindowsPath(name)  # also splits on backslashes
+    if windows.drive or windows.root or ".." in windows.parts:
+        raise ArchiveError(f"Archive member has an unsafe path: {name}")
+    target = dest / name
+    _require_inside(dest, target if member.is_dir() else target.parent, name)
+
+    if member.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Replace links and read-only files instead of writing through them
+    target.unlink(missing_ok=True)
+
+    mode = member.external_attr >> 16  # zero when the zip has no Unix attributes
+    if stat.S_ISLNK(mode):
+        # Normalize, so that later members cannot change where the link leads
+        link = os.path.normpath(archive.read(member).decode())
+        _require_inside(dest, target.parent / link, name)
+        target.symlink_to(link)
+        return
+
+    with archive.open(member) as source, target.open("wb") as output:
+        shutil.copyfileobj(source, output)
+    if permissions := mode & 0o777:
+        target.chmod(permissions)
+
+
+def _require_inside(dest: Path, path: Path, name: str) -> None:
+    """Reject a path that resolves outside `dest`, following existing links."""
+    if not path.resolve().is_relative_to(dest.resolve()):
+        raise ArchiveError(f"Archive member is outside the destination: {name}")

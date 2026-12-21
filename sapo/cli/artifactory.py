@@ -9,8 +9,9 @@ import semver
 import typer
 from pydantic import BaseModel, ConfigDict
 from rich.console import Console
+from rich.markup import escape
 
-from .archive import extract_archive
+from .archive import ArchiveError, extract_archive
 from .checksum import verify_checksum
 from .cleanup import register_temp_file, setup_signal_handlers
 from .download import download_file
@@ -183,12 +184,13 @@ def install_artifactory(
 
     # Extract archive
     console.print("\nExtracting archive...")
-    extraction_success, extraction_error = extract_archive(
-        config.download_path, config.extract_path, verbose=config.verbose
-    )
-    if not extraction_success:
-        console.print(f"[red]Failed to extract archive: {extraction_error}[/red]")
-        raise typer.Exit(1)
+    try:
+        extract_archive(
+            config.download_path, config.extract_path, verbose=config.verbose
+        )
+    except ArchiveError as e:
+        console.print(f"[red]Failed to extract archive: {escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
 
     try:
         console.print(f"\nChecking extract path: {config.extract_path}")

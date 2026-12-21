@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import typer
 
+from sapo.cli.archive import ArchiveError
 from sapo.cli.artifactory import (
     ArtifactoryConfig,
     ArtifactoryPackage,
@@ -132,7 +133,6 @@ def test_install_artifactory_success(
 
     # Mock successful operations
     mock_download.return_value = True
-    mock_extract.return_value = (True, None)
     mock_verify_checksum.return_value = True
 
     # Run installation
@@ -291,7 +291,6 @@ def test_install_artifactory_non_interactive(
     """Test non-interactive Artifactory installation."""
     # Mock successful operations
     mock_download.return_value = True
-    mock_extract.return_value = (True, None)
     mock_verify_checksum.return_value = True
 
     # Run installation in non-interactive mode
@@ -324,7 +323,7 @@ def test_install_artifactory_extract_failed(
     """Test Artifactory installation with extraction failure."""
     mock_confirm.return_value = True
     mock_download.return_value = True
-    mock_extract.return_value = (False, "Extraction error message")
+    mock_extract.side_effect = ArchiveError("Extraction error message")
 
     with pytest.raises(typer.Exit):
         install_artifactory(
