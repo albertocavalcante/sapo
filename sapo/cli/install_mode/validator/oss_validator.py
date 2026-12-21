@@ -108,9 +108,9 @@ class ArtifactoryOSSValidator(BaseValidator):
                 result.add_error(f"Required key '{key_path}' is missing")
                 continue
             value = self._get_value(config, key_path)
-            if value is None:
+            if value is None or value == "":
                 result.add_error(f"Required key '{key_path}' must not be empty")
-            elif not isinstance(value, expected):
+            elif isinstance(value, bool) or not isinstance(value, expected):
                 result.add_error(_type_message(key_path, expected, value))
 
     def _check_recommended_keys(
@@ -166,7 +166,7 @@ class ArtifactoryOSSValidator(BaseValidator):
                 "shared.database.password",
             ]
             for key in pg_keys:
-                if not self._key_exists(config, key):
+                if self._get_value(config, key) in (None, ""):
                     result.add_error(f"PostgreSQL requires '{key}' to be configured")
 
     def _is_valid_join_key(self, join_key: object) -> bool:

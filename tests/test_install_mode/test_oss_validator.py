@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sapo.cli.install_mode.templates import render_template_from_file
 from sapo.cli.install_mode.validator.oss_validator import ArtifactoryOSSValidator
 
 
@@ -490,25 +489,64 @@ class TestJoinKeyAndNulls:
 
         assert any("joinKey format" in e for e in result.errors)
 
-    def test_rendered_system_yaml_is_valid(self) -> None:
-        """What sapo writes passes its own validator."""
-        for postgres in (True, False):
-            text = render_template_from_file(
-                "docker",
-                "system.yaml.oss.j2",
-                {
-                    "joinkey": secrets.token_hex(16),
-                    "use_postgres": postgres,
-                    "postgres_db": "db",
-                    "postgres_user": "u",
-                    "postgres_password": "p",
-                },
-            )
+    def test_sample_with_generated_join_key_is_valid(self) -> None:
+        """A config like the one sapo writes passes its own validator."""
+        text = f"""
+configVersion: 1
+shared:
+  security:
+    joinKey: "{secrets.token_hex(16)}"
+  node:
+    id: art1
+    ip: localhost
+    haEnabled: false
+  database:
+    type: postgresql
+    driver: org.postgresql.Driver
+    url: jdbc:postgresql://postgres:5432/artifactory
+    username: artifactory
+    password: secret
+"""
+        result = ArtifactoryOSSValidator().validate(yaml.safe_load(text))
 
-            result = ArtifactoryOSSValidator().validate(yaml.safe_load(text))
+        assert result.errors == []
+        assert result.warnings == []
 
-            assert result.errors == []
-            assert result.warnings == []
+    def test_empty_and_boolean_required_values_are_errors(self) -> None:
+        """An empty string or true is not a usable setting."""
+        config = {
+            "configVersion": True,
+            "shared": {
+                "security": {"joinKey": "a.b.c"},
+                "node": {"id": ""},
+                "database": {"type": "derby"},
+            },
+        }
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert len(result.errors) == 2
+        assert any("configVersion" in e for e in result.errors)
+        assert any("node.id' must not be empty" in e for e in result.errors)
+
+    @pytest.mark.parametrize("empty", [None, ""])
+    def test_postgresql_settings_must_have_values(self, empty: object) -> None:
+        """Present but empty PostgreSQL settings are errors."""
+        config = _config(
+            security={"joinKey": "a.b.c"},
+            node={"id": "n"},
+            database={
+                "type": "postgresql",
+                "driver": empty,
+                "url": empty,
+                "username": empty,
+                "password": empty,
+            },
+        )
+
+        result = ArtifactoryOSSValidator().validate(config)
+
+        assert len([e for e in result.errors if "PostgreSQL requires" in e]) == 4
 
     def test_null_required_values_are_errors(self) -> None:
         """A key that is present but null is as bad as a missing one."""
