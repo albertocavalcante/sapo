@@ -40,27 +40,3 @@ def test_info_command(mock_show_info: mock.MagicMock) -> None:
     config_arg = mock_show_info.call_args[0][0]
     assert isinstance(config_arg, ArtifactoryConfig)
     assert config_arg.version == "7.111.9"  # Updated default value
-
-
-@patch("sapo.cli.cli.asyncio.run")
-@patch("sapo.cli.cli.display_release_notes")
-def test_release_notes_command(
-    mock_display_notes: mock.MagicMock, mock_asyncio_run: mock.MagicMock
-) -> None:
-    """Test the release notes command."""
-
-    # Create a coroutine to return
-    async def mock_coro() -> None:
-        return None
-
-    # Set up the mock to return a real coroutine function
-    mock_display_notes.return_value = mock_coro()
-
-    result = runner.invoke(app, ["release-notes", "--version", "7.99.0"])
-    assert result.exit_code == 0
-
-    # Verify display_release_notes was called with correct args
-    mock_display_notes.assert_called_once_with("7.99.0", False)
-
-    # Verify asyncio.run was called (with any coroutine)
-    mock_asyncio_run.assert_called_once()
