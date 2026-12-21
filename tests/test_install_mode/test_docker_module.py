@@ -6,7 +6,6 @@ from unittest import mock
 
 from sapo.cli.install_mode.common.file_utils import safe_write_file
 from sapo.cli.install_mode.common.system_utils import check_disk_space
-from sapo.cli.install_mode.docker import generate_password
 
 
 class TestDockerUtils:
@@ -38,44 +37,6 @@ class TestDockerUtils:
         assert free_gb == 0.0
         assert total_gb == 0.0
         assert percent_free == 0.0
-
-    def test_generate_password(self) -> None:
-        """Test the generate_password function."""
-        # Get password for master key
-        password = generate_password("master.key")
-
-        # Check that it's the expected length
-        assert len(password) == 32
-
-        # Get it again - should return the same cached password
-        password2 = generate_password("master.key")
-        assert password == password2
-
-        # Get a different password for a different key
-        password3 = generate_password("join.key")
-        assert password != password3
-
-        # Check that passwords contain required character types
-        def check_password_complexity(pwd: str) -> bool:
-            has_uppercase = False
-            has_lowercase = False
-            has_digit = False
-            has_special = False
-
-            for char in pwd:
-                if char.isupper():
-                    has_uppercase = True
-                elif char.islower():
-                    has_lowercase = True
-                elif char.isdigit():
-                    has_digit = True
-                else:
-                    has_special = True
-
-            return has_uppercase and has_lowercase and has_digit and has_special
-
-        assert check_password_complexity(password)
-        assert check_password_complexity(password3)
 
     def test_safe_write_file_new_file(self) -> None:
         """Test safe_write_file with a new file."""

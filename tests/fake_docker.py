@@ -35,37 +35,49 @@ class FakeDocker(DockerClient):
         return {p.name: p.read_text() for p in (self.root / name).iterdir()}
 
     @override
-    def run(self, *args: str) -> str:
+    def run(self, *args: str, cwd: Path | None = None) -> str:
         """Run a Docker command against the directories."""
         self.calls.append(args)
         for text, message in self.failures.items():
             if text in " ".join(args):
                 raise DockerError(message)
         match args:
-            case ["volume", "ls", *_]:
+            case ["volume", action, *rest]:
+                return self._run_volume(action, rest)
+            case ["run", "--rm", *rest]:
+                return self._run_container(rest)
+            case ["compose", *_]:
+                assert cwd is not None
+                assert (cwd / "docker-compose.yml").exists()
+                return ""
+            case ["rm" | "network", *_]:
+                raise DockerError("no such object")
+            case _:
+                raise AssertionError(f"Unexpected docker command: {args}")
+
+    def _run_volume(self, action: str, args: list[str]) -> str:
+        match action, args:
+            case "ls", _:
                 prefix = args[-1].removeprefix("name=")
                 return "\n".join(name for name in self.labels if prefix in name)
-            case ["volume", "inspect", *names]:
+            case "inspect", names:
                 return json.dumps([self._inspect(name) for name in names])
-            case ["volume", "create", name, *options]:
+            case "create", [name, *options]:
                 if name not in self.labels:
                     self.add_volume(name)
-                    pairs = pairwise(options)
                     self.labels[name] = dict(
                         value.split("=", 1)
-                        for flag, value in pairs
+                        for flag, value in pairwise(options)
                         if flag == "--label"
                     )
                 return name
-            case ["volume", "rm", *_, name]:
+            case "rm", [*_, name]:
                 self._inspect(name)
                 (self.root / name).rename(self.root / f"deleted-{len(self.calls)}")
                 del self.labels[name]
                 return name
-            case ["run", "--rm", *rest]:
-                return self._run_container(rest)
             case _:
-                raise AssertionError(f"Unexpected docker command: {args}")
+                raise AssertionError(f"Unexpected volume command: {action} {args}")
 
     def _inspect(self, name: str) -> dict[str, object]:
         if name not in self.labels:

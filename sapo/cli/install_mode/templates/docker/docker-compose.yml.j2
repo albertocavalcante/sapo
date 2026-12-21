@@ -25,7 +25,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 40s
+      # The first start can take minutes. Failed checks do not count until then,
+      # and one successful check ends the wait early.
+      start_period: 300s
     ulimits:
       nproc: 65535
       nofile:
@@ -52,7 +54,7 @@ services:
       - POSTGRES_PASSWORD={{ postgres_password }}
       - POSTGRES_DB={{ postgres_db }}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - {{ postgres_volume_name if use_named_volumes else 'postgres_data' }}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U {{ postgres_user }}"]
       interval: 10s
@@ -74,7 +76,13 @@ networks:
     name: artifactory_network
     driver: bridge
 
-{% if use_postgres %}
+{% if use_named_volumes %}
+volumes:
+{% for name in volume_names %}
+  {{ name }}:
+    external: true
+{% endfor %}
+{% elif use_postgres %}
 volumes:
   postgres_data:
     name: artifactory_postgres_data

@@ -13,5 +13,7 @@ from .fake_docker import FakeDocker
 def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
     """Replace Docker for every client, including those the CLI creates."""
     fake = FakeDocker(tmp_path / "docker-volumes")
-    monkeypatch.setattr(DockerClient, "run", lambda _, *args: fake.run(*args))
+    monkeypatch.setattr(
+        DockerClient, "run", lambda _, *args, **options: fake.run(*args, **options)
+    )
     return fake

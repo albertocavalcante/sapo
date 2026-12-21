@@ -1,11 +1,13 @@
 """File generation and management for Docker installation."""
 
 import platform
+import shlex
 import shutil
 from enum import StrEnum
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 
 from sapo.cli.install_mode.common import OperationStatus
 from sapo.cli.install_mode.common.directory_utils import create_artifactory_structure
@@ -54,7 +56,9 @@ class DockerFileManager:
         self.create_directories()
 
         # Generate files
-        self.console.print(f"[bold]Generating files in {self.config.output_dir}...[/]")
+        self.console.print(
+            f"[bold]Generating files in {escape(str(self.config.output_dir))}...[/]"
+        )
 
         results: dict[FileType, FileOperationResult] = {}
         results[FileType.ENV] = self._generate_env_file(non_interactive)
@@ -109,7 +113,7 @@ class DockerFileManager:
                 )
             except Exception as e:
                 self.console.print(
-                    f"[yellow]Warning: Could not set PostgreSQL directory permissions: {e}[/]"
+                    f"[yellow]Warning: Could not set PostgreSQL directory permissions: {escape(str(e))}[/]"
                 )
 
         return directories
@@ -178,6 +182,7 @@ class DockerFileManager:
             "use_postgres": self.config.use_postgres,
             "joinkey": self.config.joinkey,
             "use_named_volumes": self.use_named_volumes,
+            "volume_names": list(self.volume_names.values()),
             "system_yaml_exists": system_yaml_exists,
         }
 
@@ -257,7 +262,7 @@ class DockerFileManager:
                 )
             except Exception as e:
                 self.console.print(
-                    f"[bold red]Error: Could not remove system.yaml directory: {e}[/]"
+                    f"[bold red]Error: Could not remove system.yaml directory: {escape(str(e))}[/]"
                 )
                 return FileOperationResult(
                     status=OperationStatus.ERROR,
@@ -316,16 +321,20 @@ class DockerFileManager:
                 "[green]Successfully set permissions on Artifactory directories[/]"
             )
         elif status == OperationStatus.WARNING:
-            self.console.print(f"[yellow]Warning: {message}[/]")
+            self.console.print(f"[yellow]Warning: {escape(message or '')}[/]")
         elif status == OperationStatus.ERROR:
-            self.console.print(f"[bold red]Error setting permissions: {message}[/]")
+            self.console.print(
+                f"[bold red]Error setting permissions: {escape(message or '')}[/]"
+            )
             self.console.print("[yellow]You may need to manually set permissions:[/]")
             self.console.print(
-                f"[yellow]sudo chown -R 1030:1030 {self.config.data_dir}[/]"
+                f"[yellow]sudo chown -R 1030:1030 {escape(shlex.quote(str(self.config.data_dir)))}[/]",
+                soft_wrap=True,
             )
             if platform.system() == "Darwin":  # macOS
                 self.console.print(
-                    f"[yellow]sudo chmod -R 777 {self.config.data_dir}[/]"
+                    f"[yellow]sudo chmod -R 777 {escape(shlex.quote(str(self.config.data_dir)))}[/]",
+                    soft_wrap=True,
                 )
         else:
             self.console.print(

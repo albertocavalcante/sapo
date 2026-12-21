@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from sapo.cli.cli import app
+from sapo.cli.install_mode.docker import DockerError
 
 # Create a test runner
 runner = CliRunner()
@@ -14,9 +15,7 @@ runner = CliRunner()
 
 def test_install_docker_command_basic() -> None:
     """Test basic Docker installation command."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command
         result = runner.invoke(
             app,
@@ -35,9 +34,7 @@ def test_install_docker_command_basic() -> None:
 
 def test_install_docker_command_with_start() -> None:
     """Test Docker installation with explicit start flag."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with start flag
         result = runner.invoke(
             app, ["install", "--mode", "docker", "--version", "7.111.4", "--start"]
@@ -53,9 +50,7 @@ def test_install_docker_command_with_start() -> None:
 
 def test_install_docker_command_with_volumes() -> None:
     """Test Docker installation with named volumes."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with volumes
         result = runner.invoke(
             app,
@@ -93,9 +88,7 @@ def test_install_docker_command_with_volumes() -> None:
 )
 def test_install_docker_destination_aliases(flag: str, expected_path: Path) -> None:
     """Test Docker installation with different destination flag aliases."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with custom destination using new --destination flag
         result = runner.invoke(
             app,
@@ -124,9 +117,7 @@ def test_install_docker_command_with_host_paths() -> None:
     logs_path = Path("/tmp/artifactory/logs")
     db_path = Path("/tmp/artifactory/db")
 
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with host paths
         result = runner.invoke(
             app,
@@ -159,9 +150,7 @@ def test_install_docker_command_with_host_paths() -> None:
 
 def test_install_docker_command_non_interactive() -> None:
     """Test Docker installation in non-interactive mode."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command in non-interactive mode
         result = runner.invoke(
             app,
@@ -188,39 +177,23 @@ def test_install_docker_command_non_interactive() -> None:
 
 
 def test_install_docker_command_debug_mode() -> None:
-    """Test Docker installation with debug mode enabled."""
+    """Debug mode adds a stack trace to the error message."""
+    command = ["install", "--mode", "docker"]
     with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
-        # Run the command with debug flag
-        result = runner.invoke(
-            app,
-            [
-                "install",
-                "--mode",
-                "docker",
-                "--version",
-                "7.111.4",
-                "--debug",
-                "--port",
-                "8091",
-            ],
-        )
+        "sapo.cli.cli.install_docker", side_effect=DockerError("daemon down")
+    ):
+        plain = runner.invoke(app, command)
+        debug = runner.invoke(app, [*command, "--debug"])
 
-        # Verify exit code and call
-        assert result.exit_code == 0
-        mock_install.assert_called_once()
-        # Verify parameters
-        args = mock_install.call_args[1]
-        assert args["debug"] is True
-        assert args["port"] == 8091
+    assert plain.exit_code == debug.exit_code == 1
+    assert "daemon down" in plain.output
+    assert "Traceback" not in plain.output
+    assert "Traceback" in debug.output
 
 
 def test_install_docker_command_with_volume_driver() -> None:
     """Test Docker installation with custom volume driver."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with custom volume driver
         result = runner.invoke(
             app,
@@ -250,9 +223,7 @@ def test_install_docker_command_with_volume_driver() -> None:
 
 def test_install_docker_command_with_backup_volume() -> None:
     """Test Docker installation with backup volume explicitly requested."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with backup volume
         result = runner.invoke(
             app,
@@ -279,9 +250,7 @@ def test_install_docker_command_with_backup_volume() -> None:
 
 def test_install_docker_command_without_backup_volume() -> None:
     """Test Docker installation without backup volume (default behavior)."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command without backup volume
         result = runner.invoke(
             app,
@@ -320,9 +289,7 @@ def test_install_docker_command_volume_sizes(
     data_size: str, logs_size: str, db_size: str
 ) -> None:
     """Test Docker installation with various volume size combinations."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with all volume sizes
         result = runner.invoke(
             app,
@@ -353,25 +320,10 @@ def test_install_docker_command_volume_sizes(
         assert args["volume_sizes"]["postgresql"] == db_size
 
 
-def test_install_docker_command_failure() -> None:
-    """Test Docker installation failure handling."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=False
-    ) as mock_install:
-        # Run the command
-        result = runner.invoke(
-            app, ["install", "--mode", "docker", "--version", "7.111.4"]
-        )
-
-        # CLI doesn't check return value, so it exits with 0 even if function returns False
-        assert result.exit_code == 0
-        mock_install.assert_called_once()
-
-
 def test_install_docker_command_exception() -> None:
     """Test Docker installation exception handling."""
     with mock.patch(
-        "sapo.cli.cli.install_docker_sync", side_effect=Exception("Mock error")
+        "sapo.cli.cli.install_docker", side_effect=Exception("Mock error")
     ) as mock_install:
         # Run the command
         result = runner.invoke(
@@ -386,9 +338,7 @@ def test_install_docker_command_exception() -> None:
 
 def test_install_docker_command_complex_scenario() -> None:
     """Test Docker installation with complex configuration."""
-    with mock.patch(
-        "sapo.cli.cli.install_docker_sync", return_value=True
-    ) as mock_install:
+    with mock.patch("sapo.cli.cli.install_docker") as mock_install:
         # Run the command with multiple options combined
         result = runner.invoke(
             app,
@@ -432,4 +382,3 @@ def test_install_docker_command_complex_scenario() -> None:
         assert args["volume_driver"] == "local"
         assert args["start"] is True
         assert args["non_interactive"] is True
-        assert args["debug"] is True

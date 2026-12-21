@@ -6,7 +6,7 @@ when it cannot complete.
 """
 
 import datetime
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -286,8 +286,12 @@ class VolumeManager:
 
         metadata_file = backup_path / f"{stem}_metadata.json"
         metadata_file.write_text(volume.model_dump_json(by_alias=True, indent=2))
-        self.console.print(f"[green]Volume metadata saved to:[/] {metadata_file}")
-        self.console.print(f"[green]Volume backup completed:[/] {backup_file}")
+        self.console.print(
+            f"[green]Volume metadata saved to:[/] {escape(str(metadata_file))}"
+        )
+        self.console.print(
+            f"[green]Volume backup completed:[/] {escape(str(backup_file))}"
+        )
         return backup_file
 
     def restore_volume(self, backup_file: Path, volume_name: str) -> None:
@@ -392,6 +396,7 @@ class VolumeManager:
         size_opts: Mapping[str, dict[str, str]] | None = None,
         host_paths: Mapping[str, Path] | None = None,
         artifactory_version: str | None = None,
+        volume_types: Iterable[VolumeType] = VolumeType,
     ) -> dict[VolumeType, str]:
         """Create a complete set of volumes for Artifactory.
 
@@ -404,6 +409,7 @@ class VolumeManager:
             size_opts: Size options by volume type (e.g. {"data": {"size": "10G"}})
             host_paths: Optional host path by volume type
             artifactory_version: Optional Artifactory version for labeling
+            volume_types: Types of volume to create
 
         Returns:
             Dict[VolumeType, str]: Map of volume types to volume names
@@ -419,7 +425,7 @@ class VolumeManager:
         existing = set(self._names())
         volumes: dict[VolumeType, str] = {}
         try:
-            for volume_type in VolumeType:
+            for volume_type in volume_types:
                 volumes[volume_type] = self.create_volume(
                     volume_type,
                     name_suffix,
@@ -498,7 +504,7 @@ class VolumeManager:
             display_name=f"Imported {volume_type.value} from {source_path.name}",
         )
         try:
-            with self.console.status(f"Importing {source_path}..."):
+            with self.console.status(f"Importing {escape(str(source_path))}..."):
                 self._run_script(
                     "cp -a /source/. /target/",
                     mounts={name: "/target", str(source_path): "/source"},
@@ -506,7 +512,7 @@ class VolumeManager:
         except DockerError:
             self._discard(name)
             raise
-        self.console.print(f"[green]Imported {source_path} to:[/] {name}")
+        self.console.print(f"[green]Imported {escape(str(source_path))} to:[/] {name}")
         return name
 
     def analyze_data_usage(self, volume_name: str) -> dict[str, str]:
