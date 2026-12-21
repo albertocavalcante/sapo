@@ -24,7 +24,6 @@ from .artifactory import (
     show_info,
     validate_version,
 )
-from .console import SapoConsole
 from .install_mode import DEFAULT_VERSION, InstallMode
 from .install_mode.docker import DockerConfig, DockerError, install_docker
 from .install_mode.docker.config import DEFAULT_PORT
@@ -32,7 +31,6 @@ from .install_mode.docker.volume import VolumeManager, VolumeType
 from .release_notes import release_notes_help
 
 console = Console()
-sapo_console = SapoConsole()
 
 app = typer.Typer(
     help="Download and install JFrog Artifactory OSS",
