@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `sapo install --mode docker` works, and a repeated run updates the installation. It refuses requests that would damage data.
 - Archives cannot write outside the destination, and extracting again on Windows replaces read-only files.
-- Volume backups, restores and migrations fail loudly and keep the original data.
+- Volume backups, restores and migrations report every failure. A backup that cannot be read no longer empties the volume.
 
 ## [0.1.0] - 2025-03-25
 

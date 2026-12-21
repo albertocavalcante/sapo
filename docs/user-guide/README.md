@@ -88,4 +88,6 @@ sapo volume backup --name artifactory_data_1a2b3c4d --output ~/backups
 sapo volume restore --file ~/backups/backup.tar --name artifactory_data_1a2b3c4d
 ```
 
+`sapo volume --help` lists the other commands, such as `migrate` and `delete`.
+
 Stop Artifactory before you back up or restore. Restoring replaces everything in the volume.

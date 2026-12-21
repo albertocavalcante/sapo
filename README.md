@@ -11,7 +11,7 @@ Sapo downloads and installs [JFrog Artifactory OSS](https://jfrog.com/community/
 - [Development](#development)
 - [License](#license)
 
-More: [user guide](docs/user-guide/README.md) with every command, [troubleshooting](docs/troubleshooting/artifactory-oss-issues.md), [changelog](CHANGELOG.md).
+More: [user guide](docs/user-guide/README.md) with the commands and options, [troubleshooting](docs/troubleshooting/artifactory-oss-issues.md), [changelog](CHANGELOG.md).
 
 ## Installation
 
@@ -51,7 +51,7 @@ sapo install --mode docker --port 8080 --destination ~/my-artifactory
 sapo install --mode docker --use-volumes
 
 # Put volumes in empty directories that you choose
-sapo install --mode docker --use-volumes --data-path /opt/artifactory/data --db-path /opt/artifactory/db
+sapo install --mode docker --use-volumes --data-path /opt/artifactory/data --etc-path /opt/artifactory/etc --db-path /opt/artifactory/db
 
 # Only write the files, to look at them first
 sapo install --mode docker --no-start
@@ -71,7 +71,7 @@ sapo install --mode docker --no-start
 
 **Backups** need `docker/.env` and the `etc` directory or volume as well as the data: without them, the database cannot be opened. Stop Artifactory first with `docker compose stop`.
 
-**Several installations** can run side by side with a different `--destination` and `--port`. You can move the directory of an installation: run `sapo install` for its new place afterwards. Directories that you chose with options such as `--data-path` must stay where they are. Do not copy it, because the copy would use the same database.
+**Several installations** can run side by side with a different `--destination` and `--port`. You can move the directory of an installation: run `sapo install` for its new place afterwards. Directories that you chose with options such as `--data-path` must stay where they are. Do not copy an installation, because the copy would use the same database.
 
 **Volume sizes**: options such as `--data-size` need a `--volume-driver` that supports them. Docker's default driver does not limit sizes, so sapo rejects them there.
 
@@ -94,7 +94,7 @@ sapo install --version 7.111.22 --destination ~/projects/artifactory --keep
 sapo install --platform linux
 ```
 
-The default destination is `~/dev/tools`, or `%USERPROFILE%\AppData\Local\Programs\Artifactory` on Windows. Set `SAPO_INSTALL_DIR` to change it.
+The default destination is `~/dev/tools`, or `~\AppData\Local\Programs\Artifactory` for the Windows version. Set `SAPO_INSTALL_DIR` to change it.
 
 ## Development
 
