@@ -27,9 +27,16 @@ def test_calculate_sha256(test_file: Path) -> None:
 def test_fetch_checksum() -> None:
     with patch("requests.get") as mock_get:
         mock_get.return_value.ok = True
-        mock_get.return_value.text = " abc\n"
-        assert fetch_checksum("http://example.com/c.sha256") == "abc"
+        mock_get.return_value.text = f" {'AB' * 32}\n"
+        assert fetch_checksum("http://example.com/c.sha256") == "ab" * 32
         mock_get.assert_called_once_with("http://example.com/c.sha256", timeout=30)
+
+
+def test_fetch_checksum_rejects_a_login_page() -> None:
+    with patch("requests.get") as mock_get:
+        mock_get.return_value.ok = True
+        mock_get.return_value.text = "<html>Sign in</html>"
+        assert fetch_checksum("http://example.com/c.sha256") is None
 
 
 def test_fetch_checksum_http_error() -> None:

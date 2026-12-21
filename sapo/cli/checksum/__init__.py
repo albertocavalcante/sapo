@@ -1,6 +1,7 @@
 """Checksum verification module."""
 
 import hashlib
+import re
 from pathlib import Path
 
 import requests
@@ -44,7 +45,11 @@ def fetch_checksum(url: str) -> str | None:
             f"[red]Could not fetch the checksum: HTTP {response.status_code}[/]"
         )
         return None
-    return response.text.strip()
+    checksum = response.text.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):  # such as a proxy's login page
+        console.print(f"[red]The answer from {escape(url)} is not a checksum[/]")
+        return None
+    return checksum
 
 
 def verify_checksum(file_path: Path, expected_checksum: str) -> bool:

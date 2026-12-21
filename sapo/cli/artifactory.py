@@ -142,12 +142,24 @@ _INTERRUPT_SIGNALS = [
 
 @contextmanager
 def _signals_as_interrupt() -> Generator[None]:
-    """Make SIGTERM and SIGHUP behave like Ctrl+C so that `finally` blocks run."""
+    """Make SIGTERM and SIGHUP behave like Ctrl+C so that `finally` blocks run.
+
+    Signals that are ignored stay ignored: `nohup` relies on that.
+    """
+    previous = {
+        sig: handler
+        for sig in _INTERRUPT_SIGNALS
+        if (handler := signal.getsignal(sig)) != signal.SIG_IGN
+    }
 
     def raise_interrupt(_signum: int, _frame: FrameType | None) -> None:
+        # A closing terminal can send more than one, which would stop the cleanup
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
         raise KeyboardInterrupt
 
-    previous = {sig: signal.signal(sig, raise_interrupt) for sig in _INTERRUPT_SIGNALS}
+    for sig in previous:
+        signal.signal(sig, raise_interrupt)
     try:
         yield
     finally:
@@ -178,9 +190,12 @@ def _extract(config: ArtifactoryConfig, archive: Path, staging: Path) -> None:
     destination = staging / "extract" if fresh else target
     try:
         extract_archive(archive, destination, verbose=config.verbose)
-    except ArchiveError as e:
-        note = "" if fresh else f" ({escape(str(target))} may be incomplete)"
-        console.print(f"[red]Failed to extract archive: {escape(str(e))}{note}[/red]")
+    except (ArchiveError, KeyboardInterrupt) as e:
+        if not fresh:
+            console.print(f"[red]{escape(str(target))} may be incomplete[/red]")
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        console.print(f"[red]Failed to extract archive: {escape(str(e))}[/red]")
         raise typer.Exit(1) from e
     if fresh:
         destination.rename(target)

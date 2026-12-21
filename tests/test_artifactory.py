@@ -5,6 +5,8 @@ import os
 import signal
 import stat
 import tarfile
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -334,6 +336,51 @@ def test_termination_signals_clean_up_like_ctrl_c(
         install(tmp_path / "dest")
     assert list((tmp_path / "dest").iterdir()) == []
     assert signal.getsignal(sig) == before
+
+
+@pytest.fixture
+def ignored_hangup() -> Iterator[None]:
+    """Start like `nohup` does."""
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    yield
+    signal.signal(signal.SIGHUP, previous)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="Windows has no SIGHUP")
+@pytest.mark.usefixtures("ignored_hangup")
+def test_nohup_survives_a_closed_terminal(tmp_path: Path, server: FakeServer) -> None:
+    server.on_archive = lambda: signal.raise_signal(signal.SIGHUP)
+    install(tmp_path / "dest")
+    assert (tmp_path / "dest" / "artifactory-oss-7.98.17").is_dir()
+
+
+def test_second_signal_does_not_stop_the_cleanup(
+    tmp_path: Path, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.on_archive = lambda: signal.raise_signal(signal.SIGTERM)
+    cleanup = tempfile.TemporaryDirectory.cleanup
+
+    def interrupted_cleanup(self: tempfile.TemporaryDirectory[str]) -> None:
+        signal.raise_signal(signal.SIGTERM)
+        cleanup(self)
+
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", interrupted_cleanup)
+    with pytest.raises(KeyboardInterrupt):
+        install(tmp_path / "dest")
+    assert list((tmp_path / "dest").iterdir()) == []
+
+
+@pytest.mark.usefixtures("server")
+def test_interrupted_update_says_it_may_be_incomplete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "dest" / "artifactory-oss-7.98.17").mkdir(parents=True)
+    with (
+        patch("sapo.cli.artifactory.extract_archive", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        install(tmp_path / "dest")
+    assert "may be incomplete" in capsys.readouterr().out.replace("\n", "")
 
 
 @patch("requests.head")
