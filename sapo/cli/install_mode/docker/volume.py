@@ -512,11 +512,21 @@ class VolumeManager:
                 "replacing a volume with itself could destroy its data"
             )
         source, target = self._inspect(source_volume, target_volume)
-        if source.directory and source.directory == target.directory:
-            raise DockerError(
-                f"{source_volume} and {target_volume} both use {source.directory}, "
-                "so replacing one could destroy the data of both"
-            )
+        if source.directory and target.directory:
+            source_dir = source.directory.resolve()
+            target_dir = target.directory.resolve()
+            if source_dir == target_dir:
+                raise DockerError(
+                    f"{source_volume} and {target_volume} both use {source_dir}, "
+                    "so replacing one could destroy the data of both"
+                )
+            if source_dir.is_relative_to(target_dir) or target_dir.is_relative_to(
+                source_dir
+            ):
+                raise DockerError(
+                    f"{source_dir} and {target_dir} must not contain each other; "
+                    f"replacing {target_volume} from {source_volume} could destroy data"
+                )
         temp_dir.mkdir(parents=True, exist_ok=True)
         # Under temp_dir so that Docker can mount it. If the restore fails, the
         # source is untouched, so nothing is lost by deleting the copy.

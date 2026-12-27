@@ -412,6 +412,62 @@ class TestBackupAndRestore:
 
         assert not [call for call in docker.calls if call[0] == "run"]
 
+    def test_migrate_to_symlink_same_directory_is_refused(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Symlinks pointing to the same host directory are refused before running."""
+        real_dir = tmp_path / "real"
+        real_dir.mkdir()
+        link_dir = tmp_path / "link"
+        link_dir.symlink_to(real_dir)
+        source = manager.create_volume(VolumeType.DATA, "sym1", host_path=real_dir)
+        target = manager.create_volume(VolumeType.BACKUP, "sym1", host_path=link_dir)
+        docker.calls.clear()
+
+        with pytest.raises(DockerError, match="both use"):
+            manager.migrate_data(source, target, tmp_path / "temp")
+
+        assert not [call for call in docker.calls if call[0] == "run"]
+
+    def test_migrate_between_contained_directories_is_refused(
+        self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Nested directories (directly or via symlink) are refused before running."""
+        parent = tmp_path / "parent"
+        child = parent / "nested"
+        child.mkdir(parents=True)
+        link_child = tmp_path / "child-link"
+        link_child.symlink_to(child)
+
+        v_parent = manager.create_volume(VolumeType.DATA, "p", host_path=parent)
+        v_child = manager.create_volume(VolumeType.BACKUP, "c", host_path=child)
+        v_link = manager.create_volume(VolumeType.LOGS, "l", host_path=link_child)
+        docker.calls.clear()
+
+        for src, dst in (
+            (v_parent, v_child),
+            (v_child, v_parent),
+            (v_parent, v_link),
+            (v_link, v_parent),
+        ):
+            with pytest.raises(DockerError, match="must not contain each other"):
+                manager.migrate_data(src, dst, tmp_path / "temp")
+
+        assert not [call for call in docker.calls if call[0] == "run"]
+
+    def test_migrate_between_disjoint_directories_succeeds(
+        self, manager: VolumeManager, tmp_path: Path
+    ) -> None:
+        """Separate host directories remain allowed."""
+        src_dir = tmp_path / "src"
+        dst_dir = tmp_path / "dst"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+        source = manager.create_volume(VolumeType.DATA, "d1", host_path=src_dir)
+        target = manager.create_volume(VolumeType.BACKUP, "d2", host_path=dst_dir)
+
+        manager.migrate_data(source, target, tmp_path / "temp")
+
     def test_migrate_to_itself_is_refused(
         self, docker: FakeDocker, manager: VolumeManager, tmp_path: Path
     ) -> None:
