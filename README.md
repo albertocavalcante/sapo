@@ -110,6 +110,8 @@ uv run sapo --help
 just check
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
