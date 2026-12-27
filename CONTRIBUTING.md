@@ -4,7 +4,7 @@ You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems).
 
 ```bash
 uv sync
-just check   # everything that the Quality workflow checks: lint, types and tests
+just check   # lint, types and tests
 ```
 
 - Add dependencies with `uv add`, not `pip`.
