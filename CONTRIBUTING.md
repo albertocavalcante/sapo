@@ -14,4 +14,6 @@ just check   # everything that the Quality workflow checks: lint, types and test
 - `tests/test_docs.py` checks that the `sapo` commands in the documentation
   exist.
 - The `Docker install` workflow tests Docker mode with a real Artifactory.
+- The `Quality` workflow also requires 90% test coverage.
+- Pin GitHub Actions to a full commit SHA.
 - Changes go through pull requests.
